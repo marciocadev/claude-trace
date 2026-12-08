@@ -125,6 +125,17 @@ export function unmetCriteria(node: Pick<GraphNode, "acceptance">): { n: number;
   return node.acceptance.flatMap((c, i) => (c.met ? [] : [{ n: i + 1, text: c.text }]));
 }
 
+/** SQL condition (on `s.id`) true when a session left something behind; see `TraceRepo.sessionWasUsed`. */
+const USED_SESSION = `(
+  EXISTS (SELECT 1 FROM prompts WHERE session_id = s.id)
+  OR EXISTS (SELECT 1 FROM changes WHERE session_id = s.id)
+  OR EXISTS (SELECT 1 FROM active_node WHERE session_id = s.id)
+  OR EXISTS (SELECT 1 FROM hook_errors WHERE session_id = s.id)
+  OR EXISTS (SELECT 1 FROM ignored_files WHERE session_id = s.id)
+  OR EXISTS (SELECT 1 FROM events WHERE session_id = s.id AND kind NOT IN ('session_start', 'session_end'))
+)`;
+const USED_SESSION_PARAMS = 6;
+
 export class TraceRepo {
   readonly projectId: string;
   private readonly criteriaMode: "block" | "warn";
@@ -336,6 +347,9 @@ export class TraceRepo {
     for (const r of this.all("SELECT session_id, node_id FROM active_node")) {
       active[r["session_id"] as string] = r["node_id"] as string;
     }
+    const sessions = this.listSessions();
+    const shown = new Set(sessions.map((x) => x.id));
+    const hidden = new Set(this.listSessions({ includeUnused: true }).map((x) => x.id).filter((id) => !shown.has(id)));
     return {
       schema_version: SCHEMA_VERSION,
       project_id: this.projectId,
@@ -352,10 +366,11 @@ export class TraceRepo {
         this.mapRevision(r),
       ),
       changes: this.listChanges(),
-      sessions: this.listSessions(),
+      sessions,
       active_nodes: active,
       hook_errors: this.listHookErrors(),
-      events: this.listEvents(),
+      // An unused session's opening/closing is not part of the story either.
+      events: this.listEvents().filter((e) => !e.session_id || !hidden.has(e.session_id) || !["session_start", "session_end"].includes(e.kind)),
     };
   }
 
@@ -906,6 +921,12 @@ export class TraceRepo {
   /** Marks the session finished and releases its active node. Its changes stay. */
   endSession(sessionId: string): void {
     tx(this.db, () => {
+      // Opened and closed without doing anything: it leaves nothing behind, not even its start/end.
+      if (!this.sessionWasUsed(sessionId)) {
+        this.run("DELETE FROM events WHERE session_id = ?", sessionId);
+        this.run("DELETE FROM sessions WHERE id = ?", sessionId);
+        return;
+      }
       this.touchSession(sessionId);
       this.run("UPDATE sessions SET ended_at = ? WHERE id = ?", this.now(), sessionId);
       this.logEvent("session_end", sessionId, null);
@@ -913,10 +934,24 @@ export class TraceRepo {
     });
   }
 
-  listSessions(): GraphSession[] {
+  /**
+   * Whether a session did anything worth showing: a prompt (proposal), a change, an active node, an event besides
+   * opening and closing it (activation, status, blocked edit, criterion...), a hook failure or an ignored file.
+   */
+  sessionWasUsed(sessionId: string): boolean {
+    return !!this.get(`SELECT 1 WHERE ${USED_SESSION.replaceAll("s.id", "?")}`, ...Array(USED_SESSION_PARAMS).fill(sessionId));
+  }
+
+  /**
+   * The sessions, oldest first. A session that was opened (and maybe closed) without doing anything is left out, unless
+   * `includeUnused`: it would only be noise in the list.
+   */
+  listSessions(opts: { includeUnused?: boolean } = {}): GraphSession[] {
     return this.all(
       `SELECT s.*, a.node_id AS active_node FROM sessions s
-       LEFT JOIN active_node a ON a.session_id = s.id ORDER BY s.started_at, s.rowid`,
+       LEFT JOIN active_node a ON a.session_id = s.id
+       ${opts.includeUnused ? "" : `WHERE ${USED_SESSION}`}
+       ORDER BY s.started_at, s.rowid`,
     ).map((r) => ({
       id: r["id"] as string,
       cwd: (r["cwd"] as string | null) ?? null,

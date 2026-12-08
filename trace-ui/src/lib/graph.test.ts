@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseDiff, countDiff } from "./diff";
-import { buildFlow, indexGraph, ORPHAN_ID, reviewState, summarize, suspectsOf } from "./graph";
+import { buildFlow, emptyGraph, indexGraph, ORPHAN_ID, reviewState, summarize, suspectsOf } from "./graph";
 import type { ExportedGraph, GraphChange, GraphNode } from "./types";
 
 const T = "2026-12-06T10:00:00Z";
@@ -157,5 +157,16 @@ describe("indexGraph / buildFlow", () => {
 
   it("summarizes live nodes", () => {
     expect(summarize(idx)).toEqual({ total: 3, inProgress: 1, done: 1, proposed: 1, orphans: 1, outOfScope: 0, unreviewed: 4, changes: 4, suspect: 0 });
+  });
+});
+
+describe("emptyGraph (a folder that is not traced yet)", () => {
+  it("is a valid graph that draws an empty canvas", async () => {
+    const { ExportedGraph } = await import("./types");
+    const g = ExportedGraph.parse(emptyGraph("new-project"));
+    const index = indexGraph(g);
+    expect(g.project_id).toBe("new-project");
+    expect(summarize(index)).toMatchObject({ total: 0, orphans: 0, changes: 0 });
+    expect(buildFlow(index, { showInactive: false, selectedId: null }).nodes.filter((n) => n.type === "requirement")).toEqual([]);
   });
 });

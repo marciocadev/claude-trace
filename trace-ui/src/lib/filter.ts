@@ -5,7 +5,7 @@ import type { GraphNode, NodeStatus } from "./types";
 export type NodeKind = GraphNode["kind"];
 
 export interface NodeFilter {
-  /** Space-separated terms; every term must match the id, title, description or a file the node touched. */
+  /** Space-separated terms; every term must match the id, title, description, the prompt that generated it or a file it touched. */
   query: string;
   status: NodeStatus | "";
   kind: NodeKind | "";
@@ -39,7 +39,8 @@ export function matchNode(idx: GraphIndex, node: GraphNode, f: NodeFilter): bool
   const ts = terms(f.query);
   if (ts.length === 0) return true;
   const files = (idx.changesByNode.get(node.id) ?? []).map((c) => c.file);
-  const haystack = [node.id, node.title, node.description, ...files].join("\n").toLowerCase();
+  const prompt = idx.promptById.get(node.prompt_id)?.text ?? "";
+  const haystack = [node.id, node.title, node.description, prompt, ...files].join("\n").toLowerCase();
   return ts.every((t) => haystack.includes(t));
 }
 
@@ -61,7 +62,7 @@ export function matchingIds(idx: GraphIndex, f: NodeFilter): Set<string> | null 
   return new Set(idx.graph.nodes.filter((n) => matchNode(idx, n, f)).map((n) => n.id));
 }
 
-export type SortKey = "id" | "title" | "status" | "changes" | "toReview" | "criteria";
+export type SortKey = "id" | "title" | "prompt" | "status" | "changes" | "toReview" | "criteria";
 export interface Sort {
   key: SortKey;
   dir: "asc" | "desc";
@@ -76,6 +77,7 @@ export function sortNodes(idx: GraphIndex, nodes: GraphNode[], sort: Sort): Grap
     switch (sort.key) {
       case "id": return idNum(n.id);
       case "title": return n.title.toLowerCase();
+      case "prompt": return idNum(n.prompt_id); // groups the requirements of one request, in the order they were asked
       case "status": return STATUS_ORDER.indexOf(n.status);
       case "changes": return s.changes;
       case "toReview": return s.changes - s.reviewed;

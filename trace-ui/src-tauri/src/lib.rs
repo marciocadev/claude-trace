@@ -87,12 +87,11 @@ fn set_project(app: AppHandle, state: State<'_, AppState>, dir: String) -> Resul
     let dir = PathBuf::from(&dir)
         .canonicalize()
         .map_err(|e| Error::Msg(format!("Invalid folder: {e}")))?;
-    if !db_path(&dir).is_file() {
-        return Err(Error::Msg(format!(
-            "No trace database in {}. Run /claude-trace:on in a Claude Code session in the project (or `claude-trace init` there).",
-            dir.display()
-        )));
+    if !dir.is_dir() {
+        return Err(Error::Msg(format!("Not a folder: {}", dir.display())));
     }
+    // A folder that is not traced yet opens too, with an empty canvas: the watcher fills it in as soon as
+    // /claude-trace:on creates `.trace/graph.db`.
     *state.project.lock().unwrap() = Some(dir.clone());
     start_watcher(app, dir.clone(), state.watcher_gen.clone());
     Ok(plain_windows_path(&dir))
@@ -213,6 +212,13 @@ fn run_bridge(rt: Runtime, project: PathBuf, request: Value) -> Result<Value, Er
     Ok(serde_json::from_slice(&out.stdout)?)
 }
 
+fn not_traced(project: &Path) -> String {
+    format!(
+        "{} is not traced yet. Run /claude-trace:on in a Claude Code session there (or `claude-trace init`).",
+        project.display()
+    )
+}
+
 fn current_project(state: &State<'_, AppState>) -> Result<PathBuf, Error> {
     state
         .project
@@ -231,6 +237,10 @@ async fn bridge(app: AppHandle, state: State<'_, AppState>, request: Value) -> R
         return Err(Error::Msg(format!("Operation not allowed: {op:?}")));
     }
     let project = current_project(&state)?;
+    // Not traced (yet): answer without starting the bridge, which would create the database and turn tracing on.
+    if !db_path(&project).is_file() {
+        return Ok(serde_json::json!({ "ok": false, "error": { "code": "not_traced", "message": not_traced(&project) } }));
+    }
     let rt = runtime(&app);
     tauri::async_runtime::spawn_blocking(move || run_bridge(rt, project, request))
         .await
@@ -253,6 +263,9 @@ async fn export_report(
         other => return Err(Error::Msg(format!("Unknown format: {other:?}"))),
     };
     let project = current_project(&state)?;
+    if !db_path(&project).is_file() {
+        return Err(Error::Msg(not_traced(&project)));
+    }
     let name = project
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())

@@ -512,4 +512,15 @@ describe("SessionEnd", () => {
     expect(repo.listChanges()).toHaveLength(1);
     expect(repo.listSessions()[0]?.ended_at).not.toBeNull();
   });
+
+  it("a session opened and closed without doing anything is not listed, and leaves nothing behind", () => {
+    write("dirty.txt", "uncommitted\n"); // so SessionStart writes a baseline for it
+    fire("session-start", { session_id: "idle", source: "startup" });
+    expect(repo.listSessions().map((x) => x.id)).not.toContain("idle"); // open but unused: hidden already
+    expect(existsSync(join(dir, ".trace", "baseline", "idle.json"))).toBe(true);
+    fire("session-end", { session_id: "idle" });
+    expect(repo.listSessions({ includeUnused: true }).map((x) => x.id)).not.toContain("idle");
+    expect(repo.listEvents().filter((e) => e.session_id === "idle")).toEqual([]);
+    expect(existsSync(join(dir, ".trace", "baseline", "idle.json"))).toBe(false);
+  });
 });

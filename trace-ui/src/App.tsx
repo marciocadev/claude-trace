@@ -38,7 +38,7 @@ interface ViewerState {
 export function App() {
   const chrome = useMemo(headerChrome, []);
   const { project, error: projectError, loading, pick } = useProject();
-  const { graph, error, adopt } = useTraceGraph(project !== null);
+  const { graph, traced, error, adopt } = useTraceGraph(project);
   const index = useMemo(() => (graph ? indexGraph(graph) : null), [graph]);
 
   // Demo mode only: ?select=R2&tab=proposals deep-links a view (handy for screenshots).
@@ -97,6 +97,19 @@ export function App() {
   );
   const closeViewer = useCallback(() => setViewer(null), []);
 
+  // Another project: nothing selected, filtered or open from the previous one carries over.
+  const shownProject = useRef(project);
+  useEffect(() => {
+    if (shownProject.current === project) return;
+    shownProject.current = project;
+    setSelectedId(null);
+    setFilter(EMPTY_FILTER);
+    setViewer(null);
+    setTab(null);
+    setOnlySuspect(false);
+    setOnlyUnreviewed(false);
+  }, [project]);
+
   const select = useCallback((id: string | null) => {
     setSelectedId(id);
     if (id) setTab("detail");
@@ -134,8 +147,8 @@ export function App() {
           {project && !index && !error && <p className="text-sm text-zinc-500">Reading the graph…</p>}
           <Button tone="approve" onClick={pick}>Open project…</Button>
           <p className="text-xs text-zinc-500">
-            The folder must have <code className="font-mono">.trace/graph.db</code>: with the <code className="font-mono">claude-trace</code> plugin, run{" "}
-            <code className="font-mono">/claude-trace:on</code> in a Claude Code session in the project (or <code className="font-mono">claude-trace init</code> there).
+            Pick the project folder. If it is not traced yet, run <code className="font-mono">/claude-trace:on</code> in a Claude Code
+            session there (or <code className="font-mono">claude-trace init</code>): the graph appears by itself.
           </p>
         </div>
       </Shell>
@@ -218,7 +231,7 @@ export function App() {
         </div>
       </header>
 
-      {error && <ErrorNote>{error}</ErrorNote>}
+      {(projectError || error) && <ErrorNote>{projectError ?? error}</ErrorNote>}
 
       <div className="flex min-h-0 flex-1">
         <main className="flex min-w-0 flex-1 flex-col">
@@ -234,10 +247,25 @@ export function App() {
             onToggleInactive={setShowInactive}
           />
           <div className="min-h-0 flex-1">
-          {view === "list" ? (
+          {index.graph.nodes.length === 0 && index.graph.changes.length === 0 ? (
+            <div className="grid h-full place-items-center p-6 text-center">
+              <div className="max-w-sm space-y-2">
+                <p className="text-sm font-medium">{traced ? "Nothing traced in this project yet." : "This project is not traced yet."}</p>
+                <p className="text-xs text-zinc-500">
+                  {traced ? (
+                    "Ask for something in Claude Code: its proposal shows up here for you to approve."
+                  ) : (
+                    <>
+                      Run <code className="font-mono">/claude-trace:on</code> in a Claude Code session in this folder; the graph appears here by itself.
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
+          ) : view === "list" ? (
             <NodeTable index={index} nodes={listed} sort={sort} onSort={setSort} selectedId={effectiveSelected} onSelect={select} />
           ) : (
-          <ReactFlowProvider>
+          <ReactFlowProvider key={project}>
             <FlowCanvas index={index} selectedId={effectiveSelected} showInactive={showInactive} onlyUnreviewed={onlyUnreviewed} onlySuspect={onlySuspect} matches={matches} orphansMatch={orphansMatch} onSelect={select} onToggleInactive={setShowInactive} onToggleUnreviewed={setOnlyUnreviewed} onToggleSuspect={setOnlySuspect} />
           </ReactFlowProvider>
           )}

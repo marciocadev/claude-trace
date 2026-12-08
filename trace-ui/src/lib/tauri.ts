@@ -60,7 +60,7 @@ export const api = {
 
   /** Folder picker (desktop only). */
   async pickProject(): Promise<string | null> {
-    const dir = await open({ directory: true, multiple: false, title: "Choose the project (folder with .trace/)" });
+    const dir = await open({ directory: true, multiple: false, title: "Choose the project folder" });
     return typeof dir === "string" ? dir : null;
   },
 

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ChangeOperation } from "../schema.js";
 import { matchesAny } from "../scope.js";
@@ -75,6 +75,11 @@ export function captureBaseline(projectDir: string, sessionId: string): void {
   for (const f of dirty) map[f.path] = currentHash(projectDir, f.path);
   mkdirSync(join(projectDir, ".trace", "baseline"), { recursive: true });
   writeFileSync(file, JSON.stringify(map));
+}
+
+/** Forgets a session's baseline (an unused session leaves nothing behind). */
+export function dropBaseline(projectDir: string, sessionId: string): void {
+  rmSync(baselineFile(projectDir, sessionId), { force: true });
 }
 
 /** File content at HEAD (null if untracked there or git cannot say). */
