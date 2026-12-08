@@ -17,7 +17,8 @@ const change = (id: string, node_id: string | null, file: string, over: Partial<
 const graph: ExportedGraph = {
   schema_version: 1, project_id: "p", exported_at: T, hook_errors: [], active_nodes: {},
   prompts: [
-    { id: "P1", text: "login", session_id: "A", created_at: T },
+    { id: "P1", text: "build the auth API", session_id: "A", created_at: T },
+    { id: "P3", text: "add rate limiting to the gateway", session_id: "A", created_at: T },
   ],
   proposals: [
     { id: "PR1", prompt_id: "P1", status: "approved", created_at: T, decided_at: T },
@@ -29,7 +30,7 @@ const graph: ExportedGraph = {
     node("R1", "Login endpoint", "done", { description: "returns a JWT" }),
     node("R2", "User model", "in_progress", { kind: "implicit" }),
     node("R3", "Docs", "approved"),
-    node("R10", "Rate limit", "dropped"),
+    node("R10", "Rate limit", "dropped", { prompt_id: "P3" }),
   ],
   changes: [
     change("C1", "R1", "src/auth/login.ts", { reviewed_at: T }),
@@ -42,6 +43,11 @@ const idx = indexGraph(graph);
 const ids = (f: Partial<NodeFilter>) => [...(matchingIds(idx, { ...EMPTY_FILTER, ...f }) ?? [])].sort();
 
 describe("search", () => {
+  it("also matches the prompt that generated the node", () => {
+    expect(ids({ query: "gateway" })).toEqual(["R10"]);
+    expect(ids({ query: "auth api" })).toEqual(["R1", "R2", "R3"]);
+  });
+
   it("matches id, title, description and touched files, case-insensitively", () => {
     expect(ids({ query: "r2" })).toEqual(["R2"]);
     expect(ids({ query: "LOGIN" })).toEqual(["R1"]);
@@ -191,5 +197,13 @@ describe("session labels", () => {
     expect(sessionOption({ ...audit, id: "abc", mode: "gated", agent: null })).toBe("abc");
     expect(agentOf({ ...audit, mode: "gated", agent: null })).toBe("Claude Code");
     expect(agentOf({ ...audit, mode: "gated", agent: "grok-build 3.1.0" })).toBe("grok-build");
+  });
+});
+
+describe("sorting by prompt", () => {
+  it("groups the requirements of one request, in the order the requests were made", () => {
+    const sort = (dir: Sort["dir"]) => sortNodes(idx, graph.nodes, { key: "prompt", dir }).map((n) => n.id);
+    expect(sort("asc")).toEqual(["R1", "R2", "R3", "R10"]);
+    expect(sort("desc")).toEqual(["R10", "R1", "R2", "R3"]); // ties keep the creation order
   });
 });

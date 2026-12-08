@@ -38,7 +38,7 @@ export function FilterBar({ filter, onChange, sessions, view, onView, shown, sea
             e.currentTarget.blur();
           }
         }}
-        placeholder="Search id, title or file…   ( / )"
+        placeholder="Search id, title, prompt or file…   ( / )"
         aria-label="Search requirements"
         className="min-w-56 flex-1 rounded-md border border-zinc-300 bg-white px-2.5 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-950"
       />
