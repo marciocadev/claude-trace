@@ -16,8 +16,8 @@ This project ties every code change to the requirement that justifies it. Rules:
    \`depends_on\` so the graph shows the connection.
    **A request that changes work already built is a new node, never a rewrite of the old one.** E.g. "use a RestApi
    instead of the HttpApi" after R2 built the HttpApi: propose a new node "Replace the HttpApi with a RestApi" with
-   \`depends_on: ["R2"]\` (and, when it replaces R2 entirely, drop R2 with \`superseded_by\` the new node, in the same
-   \`graph_amend\`). The new prompt and node then show up in the app with the code they generate. Use \`updates\` only to
+   \`depends_on: ["R2"]\` (and, when it replaces R2 entirely, list R2 in \`drops\` with \`superseded_by\` the new node, in
+   the same \`graph_amend\`: a \`done\` node is never removed, it is kept and marked as changed by the new node). The new prompt and node then show up in the app with the code they generate. Use \`updates\` only to
    fix a node not built yet, or to widen the scope of the node you are working on; a \`done\` node cannot be rewritten.
    \`scope\` lists, as globs, the files the node may touch (e.g. \`["src/auth/**", "test/auth/**"]\`). Editing
    outside it is flagged to the user (or blocked). If you need another file, activate the right node or propose

@@ -133,7 +133,8 @@ function dispatch(argv: string[], repo: TraceRepo, io: CliIo): number {
         for (const r of d.revisions) {
           const cur = r.current;
           if (r.action === "drop") {
-            L.push(`  ${r.node_id} [${r.state}] DROP "${cur?.title}"${r.superseded_by ? ` (superseded by ${r.superseded_by})` : ""}${r.reason ? ` - ${r.reason}` : ""}`);
+            const changed = cur?.status === "done"; // a done node is kept and marked changed, not removed
+            L.push(`  ${r.node_id} [${r.state}] ${changed ? "CHANGE" : "DROP"} "${cur?.title}"${r.superseded_by ? ` (${changed ? "changed" : "superseded"} by ${r.superseded_by})` : ""}${r.reason ? ` - ${r.reason}` : ""}`);
           } else {
             L.push(`  ${r.node_id} [${r.state}] UPDATE "${cur?.title}"`);
             if (r.title !== null) L.push(`      title: ${cur?.title} -> ${r.title}`);

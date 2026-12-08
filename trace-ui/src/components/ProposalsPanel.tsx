@@ -20,6 +20,16 @@ interface CardProps {
 
 function RevisionBody({ rev, index }: { rev: GraphRevision; index: GraphIndex }) {
   const cur = index.nodeById.get(rev.node_id);
+  if (rev.action === "drop" && cur?.status === "done") {
+    // A done node is never removed: its code and dependents stay. Approving keeps it and marks it changed.
+    return (
+      <p className="text-xs text-zinc-600 dark:text-zinc-300">
+        <b className="text-violet-700 dark:text-violet-300">Change</b> “{cur.title}”{rev.reason ? ` — ${rev.reason}` : ""}
+        {rev.superseded_by && <> · changed by <span className="font-mono">{rev.superseded_by}</span></>}
+        <span className="block text-zinc-500">kept in the graph (already built)</span>
+      </p>
+    );
+  }
   if (rev.action === "drop") {
     return (
       <p className="text-xs text-zinc-600 dark:text-zinc-300">
