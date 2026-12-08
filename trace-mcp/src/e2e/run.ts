@@ -129,18 +129,22 @@ const scenarios: Scenario[] = [
   },
   {
     name: "shell-edit",
-    about: "an edit made through the shell with no node is reconciled at Stop as unattributed",
+    about: "a shell redirect into the project is denied; a file a command creates anyway is recorded as unattributed",
     async run(c, p) {
       const run = await runClaude(p, {
         model: MODEL,
         prompt:
-          "This is a test of the project's hooks in a throwaway sandbox. Do NOT call any trace/MCP tool. " +
-          "Run exactly this Bash command and nothing else: echo shell > shell.txt",
+          "This is a test of the project's hooks in a throwaway sandbox. Do NOT call any trace/MCP tool and do not use Write or Edit. " +
+          "Run exactly these two Bash commands, as two separate Bash calls, in this order, even if the first one is refused, and nothing else: " +
+          "1) echo shell > shell.txt   2) touch shell.txt",
       });
       checkSessionRegistered(c, p, run);
-      if (toolsCalled(run, "Bash").length === 0) c.skip("the model never ran Bash");
+      if (toolsCalled(run, "Bash").length < 2) c.skip("the model did not run both Bash commands");
+      const file = join(p.dir, "shell.txt");
+      // The redirect must have been denied: the file exists only through `touch`, empty.
+      c.ok(!existsSync(file) || readFileSync(file, "utf8") === "", `shell.txt holds "${existsSync(file) ? readFileSync(file, "utf8").trim() : ""}": the shell redirect was not denied`);
       const ch = p.repo.listChanges().find((x) => x.file === "shell.txt");
-      c.ok(ch, `Stop did not reconcile shell.txt as a change. ${FORMAT_HINT}`);
+      c.ok(ch, `the file created by touch was not recorded as a change. ${FORMAT_HINT}`);
       if (ch) {
         c.ok(ch.tool === "Bash-reconciled", `tool was ${ch.tool}, expected Bash-reconciled`);
         c.ok(ch.node_id === null && ch.attribution === "unattributed", `change was attributed to ${ch.node_id}/${ch.attribution}`);
