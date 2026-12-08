@@ -220,6 +220,11 @@ const MIGRATIONS: string[] = [
   CREATE UNIQUE INDEX changes_tool_use ON changes(tool_use_id) WHERE tool_use_id IS NOT NULL;
   CREATE INDEX changes_commit ON changes(commit_sha);
   `,
+  // v14: every prompt the user sends is recorded (UserPromptSubmit), not only those that led to a proposal
+  `
+  ALTER TABLE prompts ADD COLUMN source TEXT NOT NULL DEFAULT 'proposal' CHECK (source IN ('hook','proposal'));
+  CREATE INDEX prompts_session ON prompts(session_id, source);
+  `,
 ];
 
 export function openDb(path: string): DatabaseSync {

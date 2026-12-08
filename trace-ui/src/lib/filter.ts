@@ -1,4 +1,4 @@
-import { EMPTY_STATS, type GraphIndex, type NodeStats } from "./graph";
+import { EMPTY_STATS, type GraphIndex, type NodeStats, type PromptInfo } from "./graph";
 import { STATUS } from "./status";
 import type { GraphNode, NodeStatus } from "./types";
 
@@ -96,6 +96,90 @@ export function sortNodes(idx: GraphIndex, nodes: GraphNode[], sort: Sort): Grap
 export function listNodes(idx: GraphIndex, f: NodeFilter, sort: Sort, showInactive: boolean): GraphNode[] {
   const base = idx.graph.nodes.filter((n) => (showInactive || f.status !== "" || !STATUS[n.status].inactive) && matchNode(idx, n, f));
   return sortNodes(idx, base, sort);
+}
+
+// ------------------------------------------------------------------ prompts
+
+/**
+ * A prompt has no status or kind: those filters leave it out. It matches a session by who sent it, "to review" and
+ * "no changes" by the code changed during its turn, and the search by its text, the nodes it led to and those files.
+ */
+export function matchPrompt(info: PromptInfo, f: NodeFilter): boolean {
+  if (f.status || f.kind) return false;
+  if (f.session && info.prompt.session_id !== f.session) return false;
+  if (f.pendingReview && info.turnStats.changes === info.turnStats.reviewed) return false;
+  if (f.noChanges && info.turnStats.changes !== 0) return false;
+  const ts = terms(f.query);
+  if (ts.length === 0) return true;
+  const haystack = [info.prompt.id, info.prompt.text, ...info.created, ...info.revised, ...info.turnChanges.map((c) => c.file)].join("\n").toLowerCase();
+  return ts.every((t) => haystack.includes(t));
+}
+
+/** Ids of the prompts that pass the filter, or null when no filter is set. */
+export function matchingPromptIds(idx: GraphIndex, f: NodeFilter): Set<string> | null {
+  if (!isFilterActive(f)) return null;
+  return new Set(idx.prompts.filter((p) => matchPrompt(p, f)).map((p) => p.prompt.id));
+}
+
+/** A row of the List view: a requirement, or a prompt that created none (an analysis, a question, a change to existing nodes). */
+export type ListRow = { type: "node"; id: string; node: GraphNode } | { type: "prompt"; id: string; info: PromptInfo };
+
+/** What the List view shows in the Requirement column for a prompt that created no node. */
+export function promptRowLabel(info: PromptInfo): string {
+  if (info.revised.length) return `No new requirement · changed ${info.revised.join(", ")}`;
+  if (info.proposals.some((p) => p.status === "pending")) return "Waiting for your approval";
+  return "No requirement (no code requested)";
+}
+
+const time = (iso: string): number => Date.parse(iso) || 0;
+
+/**
+ * Requirements and the prompts that created none, sorted together. By id the list is in the order things happened
+ * (a requirement's id follows its creation), so a prompt appears where it was sent; by prompt, each prompt comes just
+ * before its requirements.
+ */
+export function listRows(idx: GraphIndex, f: NodeFilter, sort: Sort, showInactive: boolean): ListRow[] {
+  const nodes: ListRow[] = listNodes(idx, f, sort, showInactive).map((node) => ({ type: "node", id: node.id, node }));
+  const prompts: ListRow[] = idx.prompts
+    .filter((p) => p.created.length === 0 && matchPrompt(p, f))
+    .map((info) => ({ type: "prompt", id: info.prompt.id, info }));
+  if (!prompts.length) return nodes;
+  const value = (r: ListRow): number | string => {
+    if (r.type === "node") {
+      const n = r.node;
+      const s = statsOf(idx, n.id);
+      switch (sort.key) {
+        case "id": return time(n.created_at);
+        case "title": return n.title.toLowerCase();
+        case "prompt": return idNum(n.prompt_id);
+        case "status": return STATUS_ORDER.indexOf(n.status);
+        case "changes": return s.changes;
+        case "toReview": return s.changes - s.reviewed;
+        case "criteria": return n.acceptance.length === 0 ? -1 : n.acceptance.filter((c) => c.met).length / n.acceptance.length;
+      }
+    }
+    const { prompt, turnStats } = r.info;
+    switch (sort.key) {
+      case "id": return time(prompt.created_at);
+      case "title": return promptRowLabel(r.info).toLowerCase();
+      case "prompt": return idNum(prompt.id);
+      case "status": return -1;
+      case "changes": return turnStats.changes;
+      case "toReview": return turnStats.changes - turnStats.reviewed;
+      case "criteria": return -1;
+    }
+  };
+  const sign = sort.dir === "asc" ? 1 : -1;
+  // Nodes keep the order listNodes gave them among themselves; prompts are slotted in where they belong.
+  const rank = new Map(nodes.map((r, i) => [r.id, i]));
+  return [...nodes, ...prompts].sort((a, b) => {
+    const [x, y] = [value(a), value(b)];
+    const c = typeof x === "string" ? x.localeCompare(y as string) : x - (y as number);
+    if (c !== 0) return sign * c;
+    if (a.type !== b.type) return a.type === "prompt" ? -1 : 1; // a prompt before what it led to
+    if (a.type === "node") return rank.get(a.id)! - rank.get(b.id)!;
+    return idNum(a.id) - idNum(b.id);
+  });
 }
 
 /** "/" or Ctrl/Cmd+K focuses the search, unless the user is already typing somewhere. */

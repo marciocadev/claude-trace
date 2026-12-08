@@ -7,6 +7,7 @@ import { HookErrorsPanel } from "./components/HookErrorsPanel";
 import { NodeTable } from "./components/NodeTable";
 import { TimelinePanel } from "./components/TimelinePanel";
 import { OrphanDetail } from "./components/OrphanDetail";
+import { PromptDetail } from "./components/PromptDetail";
 import { ProposalsPanel } from "./components/ProposalsPanel";
 import { headerChrome, ThemeSwitch } from "./components/WindowChrome";
 import { SessionsPanel } from "./components/SessionsPanel";
@@ -16,9 +17,9 @@ import { useProject } from "./hooks/useProject";
 import { useAlerts } from "./hooks/useAlerts";
 import { useTraceGraph } from "./hooks/useTraceGraph";
 import { NOTIFY_KEY, notifyEnabled } from "./lib/alerts";
-import { indexGraph, ORPHAN_ID, summarize } from "./lib/graph";
+import { indexGraph, isPromptId, ORPHAN_ID, summarize } from "./lib/graph";
 import { demoGraph } from "./lib/demo";
-import { EMPTY_FILTER, isSearchShortcut, listNodes, matchingIds, matchOrphans, type NodeFilter, type Sort } from "./lib/filter";
+import { EMPTY_FILTER, isSearchShortcut, listRows, matchingIds, matchingPromptIds, matchOrphans, type NodeFilter, type Sort } from "./lib/filter";
 import { api } from "./lib/tauri";
 import type { ExportedGraph, GraphChange } from "./lib/types";
 import { basename, cx, errorMessage } from "./lib/util";
@@ -47,6 +48,7 @@ export function App() {
   // You prompt in Claude Code; here you approve. Open on the proposals while any wait, so Claude is never kept waiting.
   const [tab, setTab] = useState<Tab | null>((demoParams?.get("tab") as Tab | null) ?? null);
   const [showInactive, setShowInactive] = useState(false);
+  const [showPrompts, setShowPrompts] = useState(true);
   const [onlyUnreviewed, setOnlyUnreviewed] = useState(false);
   const [onlySuspect, setOnlySuspect] = useState(false);
   const [filter, setFilter] = useState<NodeFilter>(EMPTY_FILTER);
@@ -158,13 +160,15 @@ export function App() {
   const counts = summarize(index);
   const matches = matchingIds(index, filter);
   const orphansMatch = matches === null || matchOrphans(index, filter);
-  const listed = listNodes(index, filter, sort, showInactive);
+  const promptMatches = matchingPromptIds(index, filter);
+  const listed = listRows(index, filter, sort, showInactive);
   const pending = index.pendingProposals.length;
   const hookErrors = index.graph.hook_errors;
   const chosen: Tab = tab ?? (pending > 0 ? "proposals" : "detail");
   const activeTab: Tab = chosen === "errors" && hookErrors.length === 0 ? "detail" : chosen;
   const selectedNode = selectedId && selectedId !== ORPHAN_ID ? index.nodeById.get(selectedId) : undefined;
-  const effectiveSelected = selectedId === ORPHAN_ID || selectedNode ? selectedId : null;
+  const selectedPrompt = isPromptId(selectedId) ? index.promptInfoById.get(selectedId) : undefined;
+  const effectiveSelected = selectedId === ORPHAN_ID || selectedNode || selectedPrompt ? selectedId : null;
 
   return (
     <Shell>
@@ -241,13 +245,13 @@ export function App() {
             sessions={index.graph.sessions}
             view={view}
             onView={setView}
-            shown={matches ? { matching: matches.size, total: index.graph.nodes.length } : null}
+            shown={matches ? { matching: matches.size + (promptMatches?.size ?? 0), total: index.graph.nodes.length + index.prompts.length } : null}
             searchRef={searchRef}
             showInactive={showInactive}
             onToggleInactive={setShowInactive}
           />
           <div className="min-h-0 flex-1">
-          {index.graph.nodes.length === 0 && index.graph.changes.length === 0 ? (
+          {index.graph.nodes.length === 0 && index.graph.changes.length === 0 && index.prompts.length === 0 ? (
             <div className="grid h-full place-items-center p-6 text-center">
               <div className="max-w-sm space-y-2">
                 <p className="text-sm font-medium">{traced ? "Nothing traced in this project yet." : "This project is not traced yet."}</p>
@@ -263,10 +267,10 @@ export function App() {
               </div>
             </div>
           ) : view === "list" ? (
-            <NodeTable index={index} nodes={listed} sort={sort} onSort={setSort} selectedId={effectiveSelected} onSelect={select} />
+            <NodeTable index={index} rows={listed} sort={sort} onSort={setSort} selectedId={effectiveSelected} onSelect={select} />
           ) : (
           <ReactFlowProvider key={project}>
-            <FlowCanvas index={index} selectedId={effectiveSelected} showInactive={showInactive} onlyUnreviewed={onlyUnreviewed} onlySuspect={onlySuspect} matches={matches} orphansMatch={orphansMatch} onSelect={select} onToggleInactive={setShowInactive} onToggleUnreviewed={setOnlyUnreviewed} onToggleSuspect={setOnlySuspect} />
+            <FlowCanvas index={index} selectedId={effectiveSelected} showInactive={showInactive} onlyUnreviewed={onlyUnreviewed} onlySuspect={onlySuspect} matches={matches} orphansMatch={orphansMatch} promptMatches={promptMatches} showPrompts={showPrompts} onToggleShowPrompts={setShowPrompts} onSelect={select} onToggleInactive={setShowInactive} onToggleUnreviewed={setOnlyUnreviewed} onToggleSuspect={setOnlySuspect} />
           </ReactFlowProvider>
           )}
           </div>
@@ -301,10 +305,12 @@ export function App() {
             {activeTab === "detail" &&
               (effectiveSelected === ORPHAN_ID ? (
                 <OrphanDetail index={index} onAssign={(c, n) => run(() => api.assignChange(c, n))} onReview={reviewChange} onOpenViewer={openViewer} />
+              ) : selectedPrompt ? (
+                <PromptDetail info={selectedPrompt} index={index} onSelect={select} onOpenViewer={openViewer} onReview={reviewChange} />
               ) : selectedNode ? (
                 <NodeDetail node={selectedNode} index={index} onSelect={select} onGoProposals={() => setTab("proposals")} onOpenViewer={openViewer} onReview={reviewChange} onReviewNode={reviewNode} onCriterion={setCriterion} />
               ) : (
-                <Empty>Click a requirement in the graph to see what it asked for and the diff it generated.</Empty>
+                <Empty>Click a requirement or a prompt in the graph to see what it asked for and the diff it generated.</Empty>
               ))}
             {activeTab === "proposals" && (
               <ProposalsPanel

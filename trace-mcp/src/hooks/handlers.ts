@@ -22,6 +22,8 @@ export interface HookInput {
   tool_use_id?: string;
   stop_hook_active?: boolean;
   agent_id?: string;
+  /** UserPromptSubmit: what the user typed. */
+  prompt?: string;
 }
 
 export interface HookResult {
@@ -327,10 +329,15 @@ export function stop(ctx: HookCtx, input: HookInput): HookResult {
 }
 
 /**
- * Safety net for when no Stop hook was waiting (it timed out, or was off): the user's next message, whatever
- * it says, carries the decision so the AI picks up from it.
+ * Records the prompt, and is the safety net for when no Stop hook was waiting (it timed out, or was off): the user's
+ * next message, whatever it says, carries the decision so the AI picks up from it.
  */
 export function userPromptSubmit(ctx: HookCtx, input: HookInput): HookResult {
+  // Every prompt goes on record, also those that ask for no code (an analysis, a question): the app lists them all.
+  if (typeof input.prompt === "string") {
+    ctx.repo.touchSession(input.session_id, { cwd: input.cwd ?? null });
+    ctx.repo.recordPrompt(input.session_id, input.prompt);
+  }
   const next = announce(ctx.repo, input.session_id);
   return next ? context("UserPromptSubmit", next) : OK;
 }

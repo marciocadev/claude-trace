@@ -38,6 +38,7 @@ export type TraceErrorCode =
   | "dependency_not_approved"
   | "has_live_dependents"
   | "criteria_unmet"
+  | "node_done"
   | "forbidden";
 
 export class TraceError extends Error {
@@ -51,6 +52,20 @@ export class TraceError extends Error {
 }
 
 type Row = Record<string, unknown>;
+
+const mapPrompt = (r: Row): GraphPrompt => ({
+  id: r["id"] as string,
+  text: r["text"] as string,
+  session_id: r["session_id"] as string,
+  created_at: r["created_at"] as string,
+  source: r["source"] === "hook" ? "hook" : "proposal",
+});
+
+/** Whitespace and case do not make two prompts different: the AI is asked to copy the user's, and may reflow it. */
+const samePrompt = (a: string, b: string): boolean => {
+  const norm = (t: string) => t.replace(/\s+/g, " ").trim().toLowerCase();
+  return norm(a) === norm(b);
+};
 
 const TERMINAL: readonly NodeStatus[] = ["dropped", "superseded", "rejected"];
 const isTerminal = (s: NodeStatus) => TERMINAL.includes(s);
@@ -313,12 +328,7 @@ export class TraceRepo {
     const pr = this.get("SELECT * FROM prompts WHERE id = ?", proposal.prompt_id)!;
     return {
       proposal,
-      prompt: {
-        id: pr["id"] as string,
-        text: pr["text"] as string,
-        session_id: pr["session_id"] as string,
-        created_at: pr["created_at"] as string,
-      },
+      prompt: mapPrompt(pr),
       new_nodes: this.all(
         "SELECT * FROM nodes WHERE proposal_id = ? ORDER BY CAST(SUBSTR(id, 2) AS INTEGER)",
         proposalId,
@@ -355,12 +365,7 @@ export class TraceRepo {
       schema_version: SCHEMA_VERSION,
       project_id: this.projectId,
       exported_at: this.now(),
-      prompts: this.all("SELECT * FROM prompts ORDER BY CAST(SUBSTR(id, 2) AS INTEGER)").map((r) => ({
-        id: r["id"] as string,
-        text: r["text"] as string,
-        session_id: r["session_id"] as string,
-        created_at: r["created_at"] as string,
-      })),
+      prompts: this.all("SELECT * FROM prompts ORDER BY CAST(SUBSTR(id, 2) AS INTEGER)").map(mapPrompt),
       proposals: this.listProposals(),
       nodes: this.listNodes(),
       revisions: this.all("SELECT * FROM node_revisions ORDER BY CAST(SUBSTR(id, 2) AS INTEGER)").map((r) =>
@@ -489,6 +494,27 @@ export class TraceRepo {
   // -------------------------------------------------------------- proposals
 
   /**
+   * Records a prompt the user sent (UserPromptSubmit), whether or not it leads to code: a request to analyse or
+   * explain is part of the story too. A proposal made in the same turn is tied to it (see `createProposal`).
+   */
+  recordPrompt(sessionId: string, text: string): GraphPrompt | null {
+    if (!text.trim()) return null;
+    return tx(this.db, () => {
+      const id = this.nextId("next_prompt", "P");
+      const ts = this.now();
+      this.run("INSERT INTO prompts(id, text, session_id, created_at, source) VALUES(?,?,?,?,?)", id, text, sessionId, ts, "hook");
+      this.logEvent("prompt_submitted", sessionId, id, text.slice(0, 200));
+      return mapPrompt(this.get("SELECT * FROM prompts WHERE id = ?", id)!);
+    });
+  }
+
+  /** The prompt of the session's current turn, as the hook recorded it, when the AI's `prompt_text` is that prompt. */
+  private turnPrompt(sessionId: string, text: string): GraphPrompt | null {
+    const r = this.get("SELECT * FROM prompts WHERE session_id = ? AND source = 'hook' ORDER BY rowid DESC LIMIT 1", sessionId);
+    return r && samePrompt(r["text"] as string, text) ? mapPrompt(r) : null;
+  }
+
+  /**
    * Records a prompt and a pending proposal. New nodes are created as `proposed`;
    * updates and drops are stored as pending revisions. Nothing becomes effective
    * until a human approves the proposal (see `approveProposal`).
@@ -518,9 +544,12 @@ export class TraceRepo {
         refs.add(n.ref);
       }
 
-      const promptId = this.nextId("next_prompt", "P");
+      // The hook already recorded this prompt when the user sent it: the proposal hangs off that one, not a copy.
+      const turn = this.turnPrompt(input.session_id, input.prompt_text);
+      const promptId = turn?.id ?? this.nextId("next_prompt", "P");
+      const promptText = turn?.text ?? input.prompt_text;
       const proposalId = this.nextId("next_proposal", "PR");
-      this.run("INSERT INTO prompts(id, text, session_id, created_at) VALUES(?,?,?,?)", promptId, input.prompt_text, input.session_id, ts);
+      if (!turn) this.run("INSERT INTO prompts(id, text, session_id, created_at) VALUES(?,?,?,?)", promptId, input.prompt_text, input.session_id, ts);
       this.run("INSERT INTO proposals(id, prompt_id, status, created_at) VALUES(?,?,?,?)", proposalId, promptId, "pending", ts);
       this.logEvent("proposal_created", input.session_id, proposalId, input.prompt_text.slice(0, 200));
 
@@ -547,7 +576,7 @@ export class TraceRepo {
         const deps = [...new Set(n.depends_on.map((d) => resolve(d, `node "${n.ref}"`)))];
         if (deps.includes(id)) throw new TraceError("cycle", `Node "${n.ref}" depends on itself`);
         adj.set(id, deps);
-        const span = resolvePromptSpan(input.prompt_text, n.prompt_quote, n.prompt_span);
+        const span = resolvePromptSpan(promptText, n.prompt_quote, n.prompt_span);
         this.run(
           `INSERT INTO nodes(id, title, description, kind, status, acceptance, scope, prompt_id, proposal_id,
                              span_start, span_end, created_at, updated_at)
@@ -566,6 +595,17 @@ export class TraceRepo {
         const target = this.requireNode(u.node_id);
         if (isTerminal(target.status)) {
           throw new TraceError("invalid_state", `Cannot update ${target.id}: it is ${target.status}`);
+        }
+        const rewrites = (["title", "description", "acceptance", "scope"] as const).filter((k) => u[k] !== undefined);
+        if (target.status === "done" && rewrites.length) {
+          // A done node is the record of what was asked and built. Rewriting it would hide the new request and
+          // pin the new code on the old one; a change to built work is new work.
+          throw new TraceError(
+            "node_done",
+            `${target.id} is done, so its ${rewrites.join(", ")} cannot be rewritten: it records what was asked and built then. ` +
+              `A request that changes it is new work: add a new node (new_nodes) for the change with depends_on ["${target.id}"]. ` +
+              `If the new node replaces ${target.id} entirely, also drop ${target.id} with superseded_by set to the new node's ref.`,
+          );
         }
         let deps: string[] | null = null;
         if (u.depends_on) {

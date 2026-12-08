@@ -47,6 +47,51 @@ export interface GraphIndex {
   pendingProposals: GraphProposal[];
   /** Nodes touching the same files with no dependency between them (likely a missing link). */
   overlaps: Overlap[];
+  /** Every prompt the user sent, oldest first, with what came of it (also those that led to no code). */
+  prompts: PromptInfo[];
+  promptInfoById: Map<string, PromptInfo>;
+}
+
+/** One prompt and what it led to. */
+export interface PromptInfo {
+  prompt: GraphPrompt;
+  /** Requirement nodes the prompt created. */
+  created: string[];
+  /** Existing nodes its proposals changed or dropped (revisions), with no duplicates. */
+  revised: string[];
+  proposals: GraphProposal[];
+  /** Code changed by the prompt's session from the moment it was sent until its next prompt (the turn). */
+  turnChanges: GraphChange[];
+  turnStats: NodeStats;
+}
+
+/** Prompt ids are `P<n>` (proposals are `PR<n>`, nodes `R<n>`). */
+export const isPromptId = (id: string | null | undefined): id is string => !!id && /^P\d+$/.test(id);
+
+function promptInfos(graph: ExportedGraph): PromptInfo[] {
+  const createdBy = groupBy(graph.nodes, (n) => n.prompt_id);
+  const proposalsBy = groupBy(graph.proposals, (p) => p.prompt_id);
+  const promptOfProposal = new Map(graph.proposals.map((p) => [p.id, p.prompt_id]));
+  const revisedBy = groupBy(graph.revisions, (r) => promptOfProposal.get(r.proposal_id) ?? null);
+  // A turn runs from a prompt to the session's next one.
+  const bySession = groupBy(graph.prompts, (p) => p.session_id);
+  const turnEnd = new Map<string, string | null>();
+  for (const ps of bySession.values()) {
+    const sorted = [...ps].sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0));
+    sorted.forEach((p, i) => turnEnd.set(p.id, sorted[i + 1]?.created_at ?? null));
+  }
+  return graph.prompts.map((prompt) => {
+    const end = turnEnd.get(prompt.id) ?? null;
+    const turnChanges = graph.changes.filter((c) => c.session_id === prompt.session_id && c.ts >= prompt.created_at && (end === null || c.ts < end));
+    return {
+      prompt,
+      created: (createdBy.get(prompt.id) ?? []).map((n) => n.id),
+      revised: [...new Set((revisedBy.get(prompt.id) ?? []).map((r) => r.node_id))],
+      proposals: proposalsBy.get(prompt.id) ?? [],
+      turnChanges,
+      turnStats: statsOf(turnChanges),
+    };
+  });
 }
 
 function statsOf(changes: GraphChange[]): NodeStats {
@@ -123,6 +168,10 @@ export function indexGraph(graph: ExportedGraph): GraphIndex {
     revisionsByNode: groupBy(graph.revisions, (r) => r.node_id),
     pendingProposals: graph.proposals.filter((p) => p.status === "pending"),
     overlaps: fileOverlaps(graph.nodes, graph.changes),
+    ...(() => {
+      const prompts = promptInfos(graph);
+      return { prompts, promptInfoById: new Map(prompts.map((p) => [p.prompt.id, p])) };
+    })(),
   };
 }
 
@@ -164,12 +213,16 @@ export interface OrphanData extends Record<string, unknown> {
   stats: NodeStats;
   dimmed: boolean;
 }
+export interface PromptData extends Record<string, unknown> {
+  info: PromptInfo;
+  dimmed: boolean;
+}
 
 export interface FlowNodeSpec {
   id: string;
-  type: "requirement" | "orphan";
+  type: "requirement" | "orphan" | "prompt";
   position: { x: number; y: number };
-  data: RequirementData | OrphanData;
+  data: RequirementData | OrphanData | PromptData;
   selected: boolean;
 }
 export interface FlowEdgeSpec {
@@ -178,8 +231,11 @@ export interface FlowEdgeSpec {
   target: string;
   animated: boolean;
   dashed: boolean;
-  /** `overlap`: not a declared dependency, only "these two changed the same files". */
-  kind: "depends" | "overlap";
+  /**
+   * `overlap`: not a declared dependency, only "these two changed the same files". `prompt`: the prompt created the
+   * node; `revises`: the prompt changed or dropped an existing node.
+   */
+  kind: "depends" | "overlap" | "prompt" | "revises";
   /** For overlap edges: the shared files, for a tooltip/label. */
   files?: string[];
 }
@@ -198,6 +254,10 @@ export function buildFlow(
     orphansMatch?: boolean;
     /** Rendered height of each node, once measured: a box grows to fit its text, and the layout makes room for it. */
     heights?: ReadonlyMap<string, number>;
+    /** Show the user's prompts as nodes, linked to the requirements they created or changed. */
+    showPrompts?: boolean;
+    /** Prompt ids passing the search/filter bar, or null when it is empty. */
+    promptMatches?: ReadonlySet<string> | null;
   },
 ): { nodes: FlowNodeSpec[]; edges: FlowEdgeSpec[] } {
   const heightOf = (id: string) => Math.max(NODE_H, opts.heights?.get(id) ?? NODE_H);
@@ -223,6 +283,21 @@ export function buildFlow(
         dashed: n.status === "proposed" || depNode.status === "proposed",
         kind: "depends",
       });
+    }
+  }
+  const prompts = opts.showPrompts ? idx.prompts : [];
+  for (const p of prompts) {
+    const id = p.prompt.id;
+    g.setNode(id, { width: NODE_W, height: heightOf(id) });
+    for (const n of p.created) {
+      if (!ids.has(n)) continue;
+      g.setEdge(id, n);
+      edges.push({ id: `${id}=>${n}`, source: id, target: n, animated: false, dashed: false, kind: "prompt" });
+    }
+    for (const n of p.revised) {
+      if (!ids.has(n) || p.created.includes(n)) continue;
+      g.setEdge(id, n);
+      edges.push({ id: `${id}~=>${n}`, source: id, target: n, animated: false, dashed: true, kind: "revises" });
     }
   }
   for (const o of idx.overlaps) {
@@ -255,10 +330,28 @@ export function buildFlow(
     };
   });
 
+  for (const p of prompts) {
+    const id = p.prompt.id;
+    const pos = g.node(id);
+    const h = heightOf(id);
+    const position = { x: pos.x - NODE_W / 2, y: pos.y - h / 2 };
+    maxY = Math.max(maxY, position.y + h);
+    nodes.push({
+      id,
+      type: "prompt",
+      position,
+      selected: opts.selectedId === id,
+      data: {
+        info: p,
+        dimmed: (!!opts.onlyUnreviewed && p.turnStats.changes === p.turnStats.reviewed) || !!opts.onlySuspect || (!!opts.promptMatches && !opts.promptMatches.has(id)),
+      },
+    });
+  }
+
   nodes.push({
     id: ORPHAN_ID,
     type: "orphan",
-    position: { x: 8, y: visible.length ? maxY + 72 : 8 },
+    position: { x: 8, y: nodes.length ? maxY + 72 : 8 },
     selected: opts.selectedId === ORPHAN_ID,
     data: { stats: idx.orphanStats, dimmed: (!!opts.onlyUnreviewed && idx.orphanStats.changes === idx.orphanStats.reviewed) || !!opts.onlySuspect || opts.orphansMatch === false },
   });

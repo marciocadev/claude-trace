@@ -201,11 +201,16 @@ export const GraphChange = z.object({
 });
 export type GraphChange = z.infer<typeof GraphChange>;
 
+/** `hook`: recorded as the user sent it (every prompt, even one that asks for no code); `proposal`: given by the AI with a proposal. */
+export const PromptSource = z.enum(["hook", "proposal"]);
+export type PromptSource = z.infer<typeof PromptSource>;
+
 export const GraphPrompt = z.object({
   id: z.string(),
   text: z.string(),
   session_id: z.string(),
   created_at: z.string(),
+  source: PromptSource.default("proposal"),
 });
 export type GraphPrompt = z.infer<typeof GraphPrompt>;
 
@@ -277,6 +282,7 @@ export const EventKind = z.enum([
   "criterion_verified",
   "permission_requested",
   "permission_decided",
+  "prompt_submitted",
 ]);
 export type EventKind = z.infer<typeof EventKind>;
 

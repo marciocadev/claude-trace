@@ -8,7 +8,7 @@ const g = (over: Partial<ExportedGraph> = {}): ExportedGraph => ({
   active_nodes: {}, hook_errors: [], events: [], ...over,
 });
 const proposal = (id: string, status: "pending" | "approved" | "rejected" = "pending") => ({ id, prompt_id: "P" + id.slice(2), status, created_at: T, decided_at: null });
-const prompt = (id: string, text: string) => ({ id, text, session_id: "S", created_at: T });
+const prompt = (id: string, text: string) => ({ id, text, session_id: "S", created_at: T, source: "proposal" as const });
 const blocked = (id: number, detail: string | null = "src/a.ts"): GraphEvent => ({ id, ts: T, session_id: "S", kind: "edit_blocked", ref: null, detail });
 
 describe("detectAlerts", () => {

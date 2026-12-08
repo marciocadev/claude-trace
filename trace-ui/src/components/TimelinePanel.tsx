@@ -5,6 +5,7 @@ import { cx, timeAgo } from "../lib/util";
 import { Empty } from "./ui";
 
 const DOT: Record<EntryKind, string> = {
+  prompt_submitted: "bg-violet-400",
   session_start: "bg-zinc-400",
   session_end: "bg-zinc-400",
   proposal_created: "bg-violet-500",

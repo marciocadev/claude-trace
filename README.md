@@ -146,6 +146,14 @@ A node cannot reach `done` while any of its acceptance criteria is unmet. You ch
 - `"criteriaVerifier": "user"` (or `TRACE_CRITERIA_VERIFIER=user`): only you mark criteria; `criterion_verify` is not offered.
 - `"criteriaMode": "warn"` (or `TRACE_CRITERIA_MODE=warn`): `done` goes through with unmet criteria, listing them.
 
+## Every prompt is on record
+
+Every prompt you send is recorded when you send it, also one that asks for no code ("analyse the stack", "explain this"). In the graph each prompt is a violet node, linked to the requirements it created (solid) or changed (dashed, "changed"); in the **List** view a prompt that created no requirement gets a row of its own, so the list reads as the history of what you asked. Click a prompt to see its text, what came of it and the code changed during its turn. **Show prompts** on the canvas hides them.
+
+## Changing what was already built
+
+A request that changes work already built is a **new** requirement, not a rewrite of the old one. Ask for an API Gateway (R2 builds it with an HttpApi), then ask to "use a RestApi instead": Claude proposes R5 "Replace the HttpApi with a RestApi" with `depends_on: [R2]`, and when it replaces R2 entirely, drops R2 as superseded by R5. The new prompt, the new node and its code all show up in the app, and R2 still records what was asked and built at first. A `done` node cannot be rewritten (`graph_amend` refuses changes to its title, description, criteria or scope); `updates` are for nodes not built yet.
+
 ## Connected requirements
 
 Claude is told to read the graph first and put an existing node in `depends_on` (or amend it) when new work builds on it. When that is missed, a proposal whose node touches files an existing requirement changed, with no dependency between them, is flagged with a **Link to R2** button; on the graph such requirements are joined by an amber dotted **same files** edge.

@@ -199,11 +199,60 @@ describe("amendments (updates and drops)", () => {
     expect(repo.listNodes().map((n) => n.status)).toEqual(["dropped", "dropped"]);
   });
 
+  it("refuses to rewrite a done node: a change to built work is a new node", () => {
+    seedApproved();
+    repo.activate(S, "R1");
+    repo.setStatus("R1", "done");
+    for (const u of [{ title: "RestApi" }, { description: "x" }, { acceptance: ["y"] }, { scope: ["src/**"] }]) {
+      expect(code(() => repo.createProposal({ prompt_text: "use a RestApi", session_id: S, updates: [{ node_id: "R1", ...u }] }))).toBe("node_done");
+    }
+    expect(repo.listProposals()).toHaveLength(1); // nothing half-created
+    // Linking it is fine, and so is a new node that replaces it.
+    expect(code(() => repo.createProposal({ prompt_text: "link", session_id: S, updates: [{ node_id: "R1", depends_on: [] }] }))).toBeUndefined();
+    const p = repo.createProposal({ prompt_text: "use a RestApi", session_id: S,
+      new_nodes: [{ ref: "rest", title: "Replace the HttpApi with a RestApi", depends_on: ["R1"] }],
+      drops: [{ node_id: "R1", reason: "replaced", superseded_by: "rest" }] });
+    expect(p.node_ids["rest"]).toBe("R3");
+  });
+
+  it("a node not built yet can still be rewritten", () => {
+    seedApproved();
+    expect(code(() => repo.createProposal({ prompt_text: "x", session_id: S, updates: [{ node_id: "R2", title: "Login v2", scope: ["src/**"] }] }))).toBeUndefined();
+  });
+
   it("a done node can be reopened by activation", () => {
     seedApproved();
     repo.activate(S, "R1");
     repo.setStatus("R1", "done");
     expect(repo.activate(S, "R1").status).toBe("in_progress");
+  });
+});
+
+describe("prompts", () => {
+  it("records every prompt, also those that ask for no code", () => {
+    const p = repo.recordPrompt(S, "analyse the stack and tell me what is wrong");
+    expect(p).toMatchObject({ id: "P1", source: "hook", session_id: S });
+    expect(repo.recordPrompt(S, "   ")).toBeNull();
+    const g = repo.exportGraph();
+    expect(g.prompts).toHaveLength(1);
+    expect(g.events.find((e) => e.kind === "prompt_submitted")).toMatchObject({ ref: "P1", session_id: S });
+  });
+
+  it("a proposal hangs off the prompt the hook recorded in that turn", () => {
+    repo.recordPrompt(S, "use a RestApi\ninstead of the HttpApi");
+    const p = repo.createProposal({ prompt_text: "use a RestApi instead of the HttpApi", session_id: S,
+      new_nodes: [{ ref: "r", title: "RestApi", prompt_quote: "RestApi" }] });
+    expect(p.prompt_id).toBe("P1");
+    expect(repo.exportGraph().prompts).toHaveLength(1);
+    expect(repo.getNode("R1")?.prompt_span).toEqual([6, 13]);
+  });
+
+  it("keeps the AI's text as its own prompt when it is not the turn's prompt", () => {
+    repo.recordPrompt(S, "yes");
+    repo.recordPrompt("other", "use a RestApi");
+    const p = repo.createProposal({ prompt_text: "use a RestApi", session_id: S, new_nodes: [{ ref: "r", title: "RestApi" }] });
+    expect(p.prompt_id).toBe("P3");
+    expect(repo.exportGraph().prompts.map((x) => x.source)).toEqual(["hook", "hook", "proposal"]);
   });
 });
 
@@ -681,7 +730,7 @@ describe("acceptance criteria", () => {
       r.approveProposal(r.createProposal({ prompt_text: "x", session_id: S, new_nodes: [{ ref: "a", title: "A" }, { ref: "b", title: "B" }] }).proposal_id);
       // Put the database back in its v7 shape: criteria as plain strings, version 7.
       first.exec(`UPDATE nodes SET acceptance = '["first","second"]' WHERE id = 'R1'`);
-      first.exec("DROP INDEX changes_commit; ALTER TABLE changes DROP COLUMN commit_sha; ALTER TABLE changes DROP COLUMN author_ambiguous; DROP TABLE events; DROP TABLE permission_requests; ALTER TABLE sessions DROP COLUMN mode; ALTER TABLE sessions DROP COLUMN agent"); // later migrations re-add it
+      first.exec("DROP INDEX changes_commit; ALTER TABLE changes DROP COLUMN commit_sha; ALTER TABLE changes DROP COLUMN author_ambiguous; DROP TABLE events; DROP TABLE permission_requests; ALTER TABLE sessions DROP COLUMN mode; ALTER TABLE sessions DROP COLUMN agent; DROP INDEX prompts_session; ALTER TABLE prompts DROP COLUMN source"); // later migrations re-add it
       first.exec("PRAGMA user_version = 7");
       first.close();
       const upgraded = new TraceRepo(openDb(file), { projectId: "p" });
