@@ -25,10 +25,25 @@ const ALLOWED_OPS: [&str; 9] = [
 enum Error {
     #[error("{0}")]
     Msg(String),
-    #[error(transparent)]
+    #[error("{}", io_text(.0))]
     Io(#[from] std::io::Error),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+}
+
+/// An I/O error in English. The OS text (`os error 2` and friends) comes in the system's language, so for
+/// OS errors the message is built from the error kind and the code instead.
+fn io_text(e: &std::io::Error) -> String {
+    use std::io::ErrorKind::*;
+    let Some(code) = e.raw_os_error() else { return e.to_string() };
+    let what = match e.kind() {
+        NotFound => "not found".to_string(),
+        PermissionDenied => "permission denied".to_string(),
+        AlreadyExists => "already exists".to_string(),
+        NotADirectory => "not a folder".to_string(),
+        k => k.to_string(),
+    };
+    format!("{what} (os error {code})")
 }
 
 // Errors must be serializable to reach the frontend.
@@ -86,7 +101,7 @@ fn get_project(state: State<'_, AppState>) -> Option<String> {
 fn set_project(app: AppHandle, state: State<'_, AppState>, dir: String) -> Result<String, Error> {
     let dir = PathBuf::from(&dir)
         .canonicalize()
-        .map_err(|e| Error::Msg(format!("Invalid folder: {e}")))?;
+        .map_err(|e| Error::Msg(format!("Invalid folder {dir}: {}", io_text(&e))))?;
     if !dir.is_dir() {
         return Err(Error::Msg(format!("Not a folder: {}", dir.display())));
     }
@@ -411,3 +426,20 @@ mod wsl_tests {
     }
 }
 
+
+#[cfg(test)]
+mod io_text_tests {
+    use super::io_text;
+
+    #[test]
+    fn os_errors_are_in_english_whatever_the_system_language() {
+        let e = std::fs::canonicalize("/no/such/folder/for/trace").unwrap_err();
+        assert_eq!(io_text(&e), format!("not found (os error {})", e.raw_os_error().unwrap()));
+    }
+
+    #[test]
+    fn errors_without_an_os_code_keep_their_text() {
+        let e = std::io::Error::other("bridge died");
+        assert_eq!(io_text(&e), "bridge died");
+    }
+}
