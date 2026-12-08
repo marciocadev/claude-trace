@@ -17,8 +17,8 @@ const change = (id: string, node_id: string | null, file: string, over: Partial<
 const graph: ExportedGraph = {
   schema_version: 1, project_id: "p", exported_at: T, hook_errors: [], active_nodes: {},
   prompts: [
-    { id: "P1", text: "build the auth API", session_id: "A", created_at: T },
-    { id: "P3", text: "add rate limiting to the gateway", session_id: "A", created_at: T },
+    { id: "P1", text: "build the auth API", session_id: "A", created_at: T, source: "proposal" },
+    { id: "P3", text: "add rate limiting to the gateway", session_id: "A", created_at: T, source: "proposal" },
   ],
   proposals: [
     { id: "PR1", prompt_id: "P1", status: "approved", created_at: T, decided_at: T },
@@ -89,7 +89,7 @@ describe("filters", () => {
     // A constraint with no code: proposed by session C, marked done by session D. Before, no session filter showed it.
     const g: ExportedGraph = {
       ...graph,
-      prompts: [...graph.prompts, { id: "P2", text: "keep the API", session_id: "C", created_at: T }],
+      prompts: [...graph.prompts, { id: "P2", text: "keep the API", session_id: "C", created_at: T, source: "proposal" }],
       proposals: [...graph.proposals, { id: "PR2", prompt_id: "P2", status: "approved", created_at: T, decided_at: T }],
       nodes: [...graph.nodes, node("R11", "Do not change the public API", "done", { kind: "constraint", prompt_id: "P2", proposal_id: "PR2" })],
       events: [{ id: 1, ts: T, session_id: "D", kind: "node_status", ref: "R11", detail: "done" }],

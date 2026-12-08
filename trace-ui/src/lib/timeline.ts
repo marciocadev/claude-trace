@@ -21,6 +21,7 @@ const HUMAN: ReadonlySet<EntryKind> = new Set(["proposal_approved", "proposal_re
 function eventText(e: GraphEvent): string {
   const ref = e.ref ?? "";
   switch (e.kind) {
+    case "prompt_submitted": return `You asked${e.detail ? `: “${e.detail}”` : ""}`;
     case "session_start": return e.detail === "resumed" ? "Session resumed" : "Session started";
     case "session_end": return "Session ended";
     case "proposal_created": return `Proposed ${ref}${e.detail ? `: “${e.detail}”` : ""}`;

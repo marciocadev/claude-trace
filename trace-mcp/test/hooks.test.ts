@@ -503,6 +503,14 @@ describe("Stop reconciliation: ignore config", () => {
   });
 });
 
+describe("UserPromptSubmit", () => {
+  it("records the prompt, even one that leads to no code", () => {
+    fire("user-prompt-submit", { session_id: "A", prompt: "explain how the API Gateway is wired" });
+    const prompts = repo.exportGraph().prompts;
+    expect(prompts.at(-1)).toMatchObject({ text: "explain how the API Gateway is wired", source: "hook", session_id: "A" });
+  });
+});
+
 describe("SessionEnd", () => {
   it("releases the active node but keeps the changes", () => {
     repo.activate("A", "R1");

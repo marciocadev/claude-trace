@@ -14,13 +14,17 @@ interface Props {
   /** Ids passing the search/filter bar, or null when it is empty. */
   matches: ReadonlySet<string> | null;
   orphansMatch: boolean;
+  /** Prompt ids passing the search/filter bar, or null when it is empty. */
+  promptMatches: ReadonlySet<string> | null;
+  showPrompts: boolean;
+  onToggleShowPrompts: (v: boolean) => void;
   onSelect: (id: string | null) => void;
   onToggleInactive: (v: boolean) => void;
   onToggleUnreviewed: (v: boolean) => void;
   onToggleSuspect: (v: boolean) => void;
 }
 
-export function FlowCanvas({ index, selectedId, showInactive, onlyUnreviewed, onlySuspect, matches, orphansMatch, onSelect, onToggleInactive, onToggleUnreviewed, onToggleSuspect }: Props) {
+export function FlowCanvas({ index, selectedId, showInactive, onlyUnreviewed, onlySuspect, matches, orphansMatch, promptMatches, showPrompts, onToggleShowPrompts, onSelect, onToggleInactive, onToggleUnreviewed, onToggleSuspect }: Props) {
   const isDark = useIsDark();
   const projectId = index.graph.project_id;
   const [positions, setPositions] = useState<Positions>(() => loadPositions(projectId));
@@ -32,7 +36,7 @@ export function FlowCanvas({ index, selectedId, showInactive, onlyUnreviewed, on
   const [heights, setHeights] = useState<ReadonlyMap<string, number>>(() => new Map());
 
   const { nodes: laidOut, edges } = useMemo(() => {
-    const flow = buildFlow(index, { showInactive, selectedId, onlyUnreviewed, onlySuspect, matches, orphansMatch, heights });
+    const flow = buildFlow(index, { showInactive, selectedId, onlyUnreviewed, onlySuspect, matches, orphansMatch, heights, showPrompts, promptMatches });
     const rfNodes = withPositions(flow.nodes.map((n) => ({ ...n, connectable: false })), positions) as Node[];
     const rfEdges: Edge[] = flow.edges.map((e) => ({
       id: e.id,
@@ -48,10 +52,18 @@ export function FlowCanvas({ index, selectedId, showInactive, onlyUnreviewed, on
             labelStyle: { fontSize: 10, fill: isDark ? "#fcd34d" : "#b45309" },
             labelBgStyle: { fill: isDark ? "#27272a" : "#fffbeb" },
           }
-        : { style: e.dashed ? { strokeDasharray: "6 4" } : undefined }),
+        : e.kind === "prompt" || e.kind === "revises"
+          ? {
+              style: { stroke: "#8b5cf6", strokeWidth: 1.25, ...(e.kind === "revises" ? { strokeDasharray: "4 3" } : {}) },
+              markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: "#8b5cf6" },
+              ...(e.kind === "revises"
+                ? { label: "changed", labelStyle: { fontSize: 10, fill: isDark ? "#c4b5fd" : "#6d28d9" }, labelBgStyle: { fill: isDark ? "#27272a" : "#f5f3ff" } }
+                : {}),
+            }
+          : { style: e.dashed ? { strokeDasharray: "6 4" } : undefined }),
     }));
     return { nodes: rfNodes, edges: rfEdges };
-  }, [index, showInactive, selectedId, onlyUnreviewed, onlySuspect, matches, orphansMatch, heights, positions, isDark]);
+  }, [index, showInactive, selectedId, onlyUnreviewed, onlySuspect, matches, orphansMatch, heights, positions, isDark, showPrompts, promptMatches]);
 
   // React Flow moves the node while dragging; the graph refreshes on every change, so keep a local copy and
   // persist where each node was dropped.
@@ -122,10 +134,11 @@ export function FlowCanvas({ index, selectedId, showInactive, onlyUnreviewed, on
     >
       <Background gap={20} />
       <Controls showInteractive={false} />
-      <MiniMap pannable zoomable nodeStrokeWidth={3} nodeColor={(n) => (n.id === ORPHAN_ID ? "#f43f5e" : "#a1a1aa")} />
+      <MiniMap pannable zoomable nodeStrokeWidth={3} nodeColor={(n) => (n.id === ORPHAN_ID ? "#f43f5e" : n.type === "prompt" ? "#c4b5fd" : "#a1a1aa")} />
       <Panel position="top-left">
         <div className="space-y-1">
           {([
+            [showPrompts, onToggleShowPrompts, "Show prompts"],
             [showInactive, onToggleInactive, "Show dropped and rejected"],
             [onlyUnreviewed, onToggleUnreviewed, "Highlight only what is left to review"],
             [onlySuspect, onToggleSuspect, "Highlight done nodes without evidence"],

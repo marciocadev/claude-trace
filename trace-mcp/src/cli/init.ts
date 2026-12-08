@@ -11,10 +11,14 @@ export const RULES_TEXT = `## Requirement traceability (claude-trace)
 This project ties every code change to the requirement that justifies it. Rules:
 
 1. **Before editing any file**, break the user's request down by calling \`graph_create\` (the \`trace\` MCP server)
-   (pass the literal prompt in \`prompt_text\`; one node per requirement, with \`depends_on\` and \`scope\`). If the
-   request changes something already agreed, use \`graph_amend\`. Read the current graph first (\`graph_get\`): when new work
-   builds on or modifies an existing node (e.g. changes a handler another node created), list that node's id in
-   \`depends_on\`, or amend that node, so the graph shows the connection.
+   (pass the literal prompt in \`prompt_text\`; one node per requirement, with \`depends_on\` and \`scope\`). Read the
+   current graph first (\`graph_get\`): when new work builds on or modifies an existing node, list that node's id in
+   \`depends_on\` so the graph shows the connection.
+   **A request that changes work already built is a new node, never a rewrite of the old one.** E.g. "use a RestApi
+   instead of the HttpApi" after R2 built the HttpApi: propose a new node "Replace the HttpApi with a RestApi" with
+   \`depends_on: ["R2"]\` (and, when it replaces R2 entirely, drop R2 with \`superseded_by\` the new node, in the same
+   \`graph_amend\`). The new prompt and node then show up in the app with the code they generate. Use \`updates\` only to
+   fix a node not built yet, or to widen the scope of the node you are working on; a \`done\` node cannot be rewritten.
    \`scope\` lists, as globs, the files the node may touch (e.g. \`["src/auth/**", "test/auth/**"]\`). Editing
    outside it is flagged to the user (or blocked). If you need another file, activate the right node or propose
    widening the scope with \`graph_amend\`.

@@ -26,8 +26,9 @@ export const demoGraph: ExportedGraph = {
   project_id: "demo",
   exported_at: T(30),
   prompts: [
-    { id: "P1", text: PROMPT, session_id: "sess-demo-1", created_at: T(0) },
-    { id: "P2", text: PROMPT2, session_id: "sess-demo-1", created_at: T(20) },
+    { id: "P1", text: PROMPT, session_id: "sess-demo-1", created_at: T(0), source: "hook" },
+    { id: "P2", text: PROMPT2, session_id: "sess-demo-1", created_at: T(20), source: "hook" },
+    { id: "P3", text: "Review the login code: is anything there unsafe?", session_id: "sess-demo-1", created_at: T(26), source: "hook" },
   ],
   proposals: [
     { id: "PR1", prompt_id: "P1", status: "approved", created_at: T(0), decided_at: T(2) },
