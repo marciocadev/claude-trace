@@ -91,7 +91,7 @@ function ProposalCard({ proposal, index, onSelect, onApprove, onReject, onLink }
         <span><span className="font-mono font-bold text-zinc-800 dark:text-zinc-100">{proposal.id}</span> · {timeAgo(proposal.created_at)}</span>
         <span className="font-mono" title="Session that proposed it">{prompt?.session_id.slice(0, 12)}</span>
       </header>
-      <PromptQuote prompt={prompt} span={null} />
+      <PromptQuote prompt={prompt} />
 
       <ul className="space-y-2">
         {newNodes.map((n) => (

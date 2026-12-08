@@ -1,3 +1,4 @@
+import type { GraphNode } from "../schema.js";
 import type { TraceRepo } from "../store/repo.js";
 
 export interface WaitDeps {
@@ -40,9 +41,20 @@ export function waitForDecision(repo: TraceRepo, sessionId: string, seconds: num
 export function announce(repo: TraceRepo, sessionId: string): string | null {
   const decided = repo.unannouncedDecisions(sessionId);
   if (decided.length === 0) return null;
-  const msg = instruction(repo, sessionId, decided, repo.pendingProposalsOf(sessionId).length);
-  repo.markAnnounced(sessionId, decided.map((d) => d.id));
-  return msg;
+  const partial = decided.filter((d) => d.status === "partial");
+  const settled = decided.filter((d) => d.status !== "partial");
+  const parts: string[] = [];
+  if (settled.length) {
+    const othersPending = repo.pendingProposalsOf(sessionId).filter((id) => !partial.some((p) => p.id === id)).length;
+    parts.push(instruction(repo, sessionId, settled, othersPending));
+    repo.markAnnounced(sessionId, settled.map((d) => d.id));
+  }
+  for (const p of partial) {
+    const nodes = repo.unannouncedApprovedNodes(p.id);
+    parts.push(partialInstruction(repo, sessionId, p.id, nodes));
+    repo.markNodesAnnounced(sessionId, nodes.map((n) => n.id));
+  }
+  return parts.join("\n\n");
 }
 
 export interface AsyncWaitDeps {
@@ -58,6 +70,8 @@ export const realAsyncDeps: AsyncWaitDeps = {
 export type ProposalWait =
   | { status: "approved" | "rejected"; proposal_id: string; next: string }
   | { status: "pending"; proposal_id: string; next: string }
+  /** The user approved some of the proposal's nodes and has not decided on the rest yet: build those now. */
+  | { status: "partial"; proposal_id: string; approved: string[]; next: string }
   | { status: "cancelled"; proposal_id: string; next: string };
 
 /**
@@ -85,6 +99,13 @@ export async function awaitProposal(
       if (!repo.isAnnounced(proposalId)) repo.markAnnounced(sessionId, [proposalId]);
       return { status: status === "rejected" ? "rejected" : "approved", proposal_id: proposalId, next };
     }
+    // Partly approved: build what the user approved now; the rest is waited for afterwards.
+    const ready = repo.unannouncedApprovedNodes(proposalId);
+    if (ready.length) {
+      const next = partialInstruction(repo, sessionId, proposalId, ready);
+      repo.markNodesAnnounced(sessionId, ready.map((n) => n.id));
+      return { status: "partial", proposal_id: proposalId, approved: ready.map((n) => n.id), next };
+    }
     if (opts.signal?.aborted) {
       return { status: "cancelled", proposal_id: proposalId, next: `The wait for ${proposalId} was interrupted. Do not edit anything; end your turn.` };
     }
@@ -105,6 +126,31 @@ export async function awaitProposal(
   }
 }
 
+const describeNode = (n: GraphNode) =>
+  `${n.id} "${n.title}"${n.scope.length ? ` (scope ${n.scope.join(", ")})` : ""}${n.acceptance.length ? ` [criteria the user kept: ${n.acceptance.map((a) => a.text).join(" | ")}]` : ""}`;
+
+/** How to build approved nodes, shared by a full and a partial approval. */
+const buildSteps = (repo: TraceRepo, sessionId: string, what: string) =>
+  `Continue now, without waiting for another message: call node_activate with session_id="${sessionId}" for the first ${what} ` +
+  "(respecting depends_on), implement it, " +
+  (repo.criteriaVerifier === "ai"
+    ? "then check each of its acceptance criteria yourself (run the tests or commands that prove it) and record each with criterion_verify and the evidence, fixing the code when one fails, "
+    : "") +
+  "call node_set_status done when it is finished, and go on to the next.";
+
+/** The user approved only part of `proposalId`: build that part now, then wait for the rest. */
+function partialInstruction(repo: TraceRepo, sessionId: string, proposalId: string, approved: GraphNode[]): string {
+  const waiting = repo.listNodes({ status: ["proposed"] }).filter((n) => n.proposal_id === proposalId);
+  return [
+    `The user approved part of ${proposalId} in the Claude Trace app: ${approved.map(describeNode).join("; ")}.`,
+    waiting.length
+      ? `The rest of ${proposalId} (${waiting.map((n) => `${n.id} "${n.title}"`).join("; ")}) still awaits their decision: do not implement it and do not touch what it covers.`
+      : `The rest of ${proposalId} still awaits their decision: do not implement it.`,
+    buildSteps(repo, sessionId, "approved node"),
+    `When those are done, call proposal_wait with proposal_id="${proposalId}" to wait for the rest. Never ask the user to type anything.`,
+  ].join(" ");
+}
+
 function instruction(
   repo: TraceRepo,
   sessionId: string,
@@ -116,23 +162,19 @@ function instruction(
   const rejected = decided.filter((d) => d.status === "rejected");
   for (const p of approved) {
     const nodes = repo.listNodes({ status: ["approved"] }).filter((n) => n.proposal_id === p.id);
+    const earlier = repo.listNodes().some((n) => n.proposal_id === p.id && n.status !== "approved" && n.status !== "rejected" && n.status !== "proposed");
     parts.push(
       `Approved ${p.id}: ` +
-        (nodes.length ? nodes.map((n) => `${n.id} "${n.title}"${n.scope.length ? ` (scope ${n.scope.join(", ")})` : ""}${n.acceptance.length ? ` [criteria the user kept: ${n.acceptance.map((a) => a.text).join(" | ")}]` : ""}`).join("; ") : "no new nodes (its amendments were applied)") +
+        (nodes.length
+          ? nodes.map(describeNode).join("; ")
+          : earlier
+            ? "nothing left to build beyond the part approved earlier"
+            : "no new nodes (its amendments were applied)") +
         ".",
     );
   }
   for (const p of rejected) parts.push(`Rejected ${p.id}: do not implement it. Ask the user what to change.`);
-  if (approved.length) {
-    parts.push(
-      `Continue now, without waiting for another message: call node_activate with session_id="${sessionId}" for the first approved node ` +
-        "(respecting depends_on), implement it, " +
-        (repo.criteriaVerifier === "ai"
-          ? "then check each of its acceptance criteria yourself (run the tests or commands that prove it) and record each with criterion_verify and the evidence, fixing the code when one fails, "
-          : "") +
-        "call node_set_status done when it is finished, and go on to the next.",
-    );
-  }
+  if (approved.length) parts.push(buildSteps(repo, sessionId, "approved node that is not done yet"));
   if (stillPending > 0) parts.push(`${stillPending} other proposal(s) still await approval; do not touch what they cover.`);
   return parts.join(" ");
 }

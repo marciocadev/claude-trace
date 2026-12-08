@@ -54,7 +54,8 @@ const PROPOSAL_NOTE =
   "The proposal takes effect only when the user approves it in the Claude Trace app (or `claude-trace approve` in their own " +
   "terminal); you cannot approve it. This call WAITS for that decision and returns it in `decision`: follow `decision.next` " +
   "right away (on approval, activate the first node and build, with no further message from the user). If `decision.status` " +
-  "is still `pending`, call proposal_wait as it says. Never ask the user to type \"approve\" or \"continue\" in this conversation, " +
+  "is still `pending`, call proposal_wait as it says. If it is `partial`, the user approved only some nodes (listed in " +
+  "`decision.approved`): build those now as `decision.next` says, then call proposal_wait for the rest. Never ask the user to type \"approve\" or \"continue\" in this conversation, " +
   "and do not edit code before the approval.";
 
 function summarizeNode(n: GraphNode) {
@@ -156,7 +157,8 @@ export function registerTools(server: McpServer, repo: TraceRepo, opts: ToolOpti
         "when the request builds on or changes something already in it, put that node's id in depends_on (or use graph_amend " +
         "to change that node instead); never leave it as an unconnected island. Use kind=implicit for " +
         "things the request needs but does not say, and kind=constraint for non-functional limits. " +
-        "Optionally give prompt_span=[start,end] character offsets of the phrase that justifies the node. " +
+        "Optionally give prompt_quote: the phrase of prompt_text that justifies the node, copied verbatim (the app highlights it; " +
+        "do not compute character offsets). " +
         "Give each node a `scope`: globs of the files it may touch (e.g. [\"src/auth/**\", \"test/auth/**\"]; a pattern " +
         "without a slash matches that file name anywhere). Edits outside the active node's scope are flagged to the user " +
         "(or blocked, depending on project settings). Leave scope empty only when the node genuinely has no file boundary. " +
@@ -200,7 +202,8 @@ export function registerTools(server: McpServer, repo: TraceRepo, opts: ToolOpti
       title: "Keep waiting for the user's decision on a proposal",
       description:
         "Call it when graph_create or graph_amend (or an earlier proposal_wait) returned decision.status \"pending\". It waits until " +
-        "the user approves or rejects the proposal in the Claude Trace app and returns what to do next in `next`. Never ask the " +
+        "the user approves or rejects the proposal in the Claude Trace app, or approves part of it (status \"partial\": build the " +
+        "approved nodes, then call it again for the rest), and returns what to do next in `next`. Never ask the " +
         "user to type anything to approve.",
       inputSchema: { proposal_id: z.string().min(1).describe("The proposal id, e.g. PR3"), session_id: sessionId },
     },

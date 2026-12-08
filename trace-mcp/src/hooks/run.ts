@@ -5,6 +5,7 @@ import { resolveProject, type ProjectLocation } from "../store/project.js";
 import { TraceRepo } from "../store/repo.js";
 import { writeSessionPointer } from "../session-pointer.js";
 import { flushFallback, reportFailure } from "./errors.js";
+import { captureBaseline } from "./reconcile.js";
 import { allowOwnTool, handle, isOwnTool, type HookEvent, type HookInput, type HookResult } from "./handlers.js";
 
 export const EVENTS: HookEvent[] = ["session-start", "user-prompt-submit", "pre-tool-use", "post-tool-use", "stop", "session-end"];
@@ -41,7 +42,18 @@ function runHookInner(event: HookEvent, stdin: string, env: NodeJS.ProcessEnv): 
       }
     }
     // claude-trace's own tools never need Claude Code's prompt, even before tracing is on (/claude-trace:on turns it on).
-    if (event === "pre-tool-use" && isOwnTool(input.tool_name ?? "")) return allowOwnTool();
+    if (event === "pre-tool-use" && isOwnTool(input.tool_name ?? "")) {
+      // Traced already: make sure the session is known and its starting point captured, even if tracing was turned
+      // on after it began (its SessionStart then did nothing). Best effort: never in the way of the tool call.
+      if (isEnabled(loc.projectDir) && sessionId) {
+        try {
+          const cfg = loadConfig(loc.projectDir, env).config;
+          new TraceRepo(openDb(loc.dbPath), { projectId: loc.projectId }).touchSession(sessionId, { cwd: input.cwd ?? null });
+          captureBaseline(loc.projectDir, sessionId, cfg.ignore);
+        } catch { /* the tool works without it */ }
+      }
+      return allowOwnTool(input);
+    }
     if (!isEnabled(loc.projectDir)) return { exitCode: 0 }; // not a traced project: stay out of the way
     const loaded = loadConfig(loc.projectDir, env);
     strict = loaded.config.strict;

@@ -28,8 +28,11 @@ export function FlowCanvas({ index, selectedId, showInactive, onlyUnreviewed, on
     setPositions(loadPositions(projectId));
   }, [projectId]);
 
+  // Each box grows to fit its text: remember how tall React Flow measured it, so the layout leaves room for it.
+  const [heights, setHeights] = useState<ReadonlyMap<string, number>>(() => new Map());
+
   const { nodes: laidOut, edges } = useMemo(() => {
-    const flow = buildFlow(index, { showInactive, selectedId, onlyUnreviewed, onlySuspect, matches, orphansMatch });
+    const flow = buildFlow(index, { showInactive, selectedId, onlyUnreviewed, onlySuspect, matches, orphansMatch, heights });
     const rfNodes = withPositions(flow.nodes.map((n) => ({ ...n, connectable: false })), positions) as Node[];
     const rfEdges: Edge[] = flow.edges.map((e) => ({
       id: e.id,
@@ -48,7 +51,7 @@ export function FlowCanvas({ index, selectedId, showInactive, onlyUnreviewed, on
         : { style: e.dashed ? { strokeDasharray: "6 4" } : undefined }),
     }));
     return { nodes: rfNodes, edges: rfEdges };
-  }, [index, showInactive, selectedId, onlyUnreviewed, onlySuspect, matches, orphansMatch, positions, isDark]);
+  }, [index, showInactive, selectedId, onlyUnreviewed, onlySuspect, matches, orphansMatch, heights, positions, isDark]);
 
   // React Flow moves the node while dragging; the graph refreshes on every change, so keep a local copy and
   // persist where each node was dropped.
@@ -61,6 +64,16 @@ export function FlowCanvas({ index, selectedId, showInactive, onlyUnreviewed, on
     (changes: NodeChangeset<Node>) => {
       const moves = changes.toArray().filter((c) => c.type === "position" || c.type === "dimensions");
       if (moves.length) setNodes((ns) => new NodeChangeset<Node>(moves).applyTo(ns));
+      const measured = moves.flatMap((c) => (c.type === "dimensions" && c.dimensions ? [[c.id, Math.ceil(c.dimensions.height)] as const] : []));
+      if (measured.length) {
+        setHeights((prev) => {
+          // Only a real change re-lays the graph out (a re-measure at the same size must not loop).
+          if (measured.every(([id, h]) => Math.abs((prev.get(id) ?? 0) - h) < 1)) return prev;
+          const next = new Map(prev);
+          for (const [id, h] of measured) next.set(id, h);
+          return next;
+        });
+      }
     },
     [],
   );

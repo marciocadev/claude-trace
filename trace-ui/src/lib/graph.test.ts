@@ -149,6 +149,19 @@ describe("indexGraph / buildFlow", () => {
     expect(edges.find((e) => e.id === "R6->R7")).toMatchObject({ kind: "depends" });
   });
 
+  it("makes room for a node that grew to fit its text, so nothing overlaps", () => {
+    const stacked = indexGraph(graph({ nodes: [node("R1", "done"), node("R2", "done")] })); // same rank: one above the other
+    const at = (heights?: Map<string, number>) =>
+      Object.fromEntries(buildFlow(stacked, { showInactive: false, selectedId: null, heights }).nodes.map((n) => [n.id, n.position.y]));
+    const before = at();
+    const after = at(new Map([["R1", 220]]));
+    const [top, bottom] = after["R1"]! < after["R2"]! ? ["R1", "R2"] : ["R2", "R1"];
+    const topHeight = top === "R1" ? 220 : 96;
+    expect(after[bottom]! - after[top]!).toBeGreaterThanOrEqual(topHeight); // the lower box starts below the taller one
+    expect(after[ORPHAN_ID]!).toBeGreaterThan(before[ORPHAN_ID]!); // and the orphan node moves down with it
+    expect(at(new Map([["R1", 40]]))).toEqual(before); // never shrinks below the default box
+  });
+
   it("drops edges to hidden nodes and survives an empty graph", () => {
     const only = indexGraph(graph({ nodes: [node("R1", "rejected"), node("R2", "approved", ["R1"])] }));
     expect(buildFlow(only, { showInactive: false, selectedId: null }).edges).toEqual([]);

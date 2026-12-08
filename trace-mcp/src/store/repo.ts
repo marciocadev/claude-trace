@@ -7,6 +7,7 @@ import {
   SCHEMA_VERSION,
   WORKABLE_STATUSES,
   ProposalInput,
+  resolvePromptSpan,
   type Attribution,
   type ChangeContent,
   type ChangeOperation,
@@ -414,7 +415,11 @@ export class TraceRepo {
     return this.proposalsOwnedBy(sessionId).filter((p) => p.status === "pending").map((p) => p.id);
   }
 
-  /** Decisions on this session's proposals that the AI has not been told about yet. */
+  /**
+   * Decisions on this session's proposals that the AI has not been told about yet. A proposal still pending but
+   * partly approved (the user approved some of its nodes and has not decided on the rest) comes as `partial`, so
+   * the AI can build what was approved without waiting for the rest.
+   */
   unannouncedDecisions(sessionId: string): { id: string; status: string }[] {
     // Told once, whoever told it: the tool call that waited (maybe under "mcp-default") or a hook of the real session.
     const told = new Set(this.all("SELECT ref FROM events WHERE kind = 'ai_resumed'").map((r) => r["ref"] as string));
@@ -423,10 +428,31 @@ export class TraceRepo {
     // Old decisions must not restart finished work (e.g. a resumed session from before this existed): only
     // announce an approval whose nodes have not been started yet, or the session's latest proposal.
     const notStarted = (id: string) => !!this.get("SELECT 1 FROM nodes WHERE proposal_id = ? AND status = 'approved'", id);
-    return owned
+    const decided = owned
       .filter((p) => p.status !== "pending" && !told.has(p.id))
       .filter((p) => p.id === latest || (p.status === "approved" && notStarted(p.id)))
       .map(({ id, status }) => ({ id, status }));
+    const partial = owned
+      .filter((p) => p.status === "pending" && this.unannouncedApprovedNodes(p.id).length > 0)
+      .map(({ id }) => ({ id, status: "partial" }));
+    return [...decided, ...partial];
+  }
+
+  /**
+   * New nodes of a still-pending proposal that the user already approved (a partial approval) and the AI has not
+   * been told about. Empty once the proposal is settled: its decision then covers every node.
+   */
+  unannouncedApprovedNodes(proposalId: string): GraphNode[] {
+    if (this.get("SELECT status FROM proposals WHERE id = ?", proposalId)?.["status"] !== "pending") return [];
+    const told = new Set(this.all("SELECT ref FROM events WHERE kind = 'ai_resumed'").map((r) => r["ref"] as string));
+    return this.listNodes({ status: ["approved"] }).filter((n) => n.proposal_id === proposalId && !told.has(n.id));
+  }
+
+  /** Records that the AI was told these nodes were approved (part of a proposal), so it is told once. */
+  markNodesAnnounced(sessionId: string, nodeIds: string[]): void {
+    tx(this.db, () => {
+      for (const id of nodeIds) this.logEvent("ai_resumed", sessionId, id, "partial approval");
+    });
   }
 
   /** Records that the AI was told about these decisions, so it is told once. */
@@ -521,12 +547,13 @@ export class TraceRepo {
         const deps = [...new Set(n.depends_on.map((d) => resolve(d, `node "${n.ref}"`)))];
         if (deps.includes(id)) throw new TraceError("cycle", `Node "${n.ref}" depends on itself`);
         adj.set(id, deps);
+        const span = resolvePromptSpan(input.prompt_text, n.prompt_quote, n.prompt_span);
         this.run(
           `INSERT INTO nodes(id, title, description, kind, status, acceptance, scope, prompt_id, proposal_id,
                              span_start, span_end, created_at, updated_at)
            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           id, n.title, n.description, n.kind, "proposed", JSON.stringify(n.acceptance.map(unmet)), JSON.stringify(n.scope), promptId, proposalId,
-          n.prompt_span?.[0] ?? null, n.prompt_span?.[1] ?? null, ts, ts,
+          span?.[0] ?? null, span?.[1] ?? null, ts, ts,
         );
       }
       // Insert dep rows after all nodes exist (FK).
