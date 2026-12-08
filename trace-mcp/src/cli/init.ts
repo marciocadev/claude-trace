@@ -23,7 +23,8 @@ This project ties every code change to the requirement that justifies it. Rules:
    when \`decision.status\` is still \`pending\`, call \`proposal_wait\` as it says. **Never ask the user to type "approve",
    "continue" or anything else in this conversation**, never try to approve yourself, and do not edit before the approval.
 3. With the node approved, call \`node_activate\` (with the \`session_id\` given at the start of the session) before each
-   group of edits. Edit/Write are blocked without an active node.
+   group of edits. Edit/Write are blocked without an active node. Create and change project files only with Write/Edit,
+   never through the shell (\`cat >\`, \`sed -i\`, scripts that write files): only those edits show up as code in the app.
 4. If the work needs something outside the graph, propose a \`kind: "implicit"\` node via \`graph_amend\` **before** editing
    (it waits for approval like any proposal).
 5. When a node is implemented, check each of its acceptance criteria yourself (run the tests or commands that prove it) and
@@ -52,7 +53,7 @@ const HOOKS: HookSpec[] = [
   { event: "UserPromptSubmit", arg: "user-prompt-submit", timeout: 10 },
   // Also claude-trace's own MCP tools, so Claude Code does not ask about them (approvals happen in the app).
   { event: "PreToolUse", matcher: "Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__(plugin_claude-trace_)?trace__.*", arg: "pre-tool-use", timeout: 30 },
-  { event: "PostToolUse", matcher: "Edit|Write|MultiEdit|NotebookEdit", arg: "post-tool-use", timeout: 30 },
+  { event: "PostToolUse", matcher: "Edit|Write|MultiEdit|NotebookEdit|Bash", arg: "post-tool-use", timeout: 30 },
   // Long on purpose: as a fallback, Stop waits (up to waitForApproval, max 840 s) for the user to decide a pending proposal.
   { event: "Stop", arg: "stop", timeout: 900 },
   { event: "SessionEnd", arg: "session-end", timeout: 10 },

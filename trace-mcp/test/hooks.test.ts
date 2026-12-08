@@ -524,3 +524,86 @@ describe("SessionEnd", () => {
     expect(existsSync(join(dir, ".trace", "baseline", "idle.json"))).toBe(false);
   });
 });
+
+describe("shell commands", () => {
+  const bash = (command: string, session = "A") => {
+    const id = `toolu_${++n}`;
+    const base = { session_id: session, tool_name: "Bash", tool_use_id: id, tool_input: { command } };
+    return { pre: fire("pre-tool-use", base), post: () => fire("post-tool-use", { ...base, tool_response: { stdout: "" } }) };
+  };
+
+  it("blocks writing project files through the shell, and says to use Write/Edit", () => {
+    for (const cmd of [
+      "cat > src/b.ts <<'EOF'\nexport const b = 1;\nEOF",
+      "sed -i 's/1/2/' src/a.ts",
+      "python3 - <<'EOF'\np='src/a.ts'\nopen(p,'w').write('x')\nEOF",
+      `cd ${dir} && echo x >> src/a.ts`,
+    ]) {
+      const { pre } = bash(cmd);
+      expect(pre.json?.permissionDecision, cmd).toBe("deny");
+      expect(pre.json?.permissionDecisionReason).toContain("Write or Edit");
+    }
+  });
+
+  it("lets through commands that only read, build or write outside the project", () => {
+    for (const cmd of ["npm run build 2>&1 | tail -5", "cat src/a.ts > /tmp/trace-copy.ts", "echo hi > /dev/null", "ls > package-lock.json"]) {
+      expect(bash(cmd).pre.json?.permissionDecision, cmd).toBeUndefined();
+    }
+  });
+
+  it("records what a command changed right after it, on the active node, diffed against the last recorded state", () => {
+    repo.activate("A", "R1");
+    const first = bash("npm init -y");
+    write("package.json", '{"name":"x"}\n');
+    const note = first.post();
+    expect(note.json?.additionalContext).toContain("package.json) recorded on R1");
+    const [c1] = repo.listChanges();
+    expect(c1).toMatchObject({ node_id: "R1", attribution: "active", tool: "Bash-reconciled", operation: "create" });
+
+    repo.activate("A", "R2");
+    const second = bash("npm pkg set version=1.0.0");
+    write("package.json", '{"name":"x","version":"1.0.0"}\n');
+    second.post();
+    const c2 = repo.listChanges().at(-1)!;
+    expect(c2).toMatchObject({ node_id: "R2", operation: "modify" });
+    expect(c2.patch).toContain('-{"name":"x"}');
+    expect(repo.getChangeContents([c2.id])[c2.id]?.before.text).toBe('{"name":"x"}\n');
+    expect(bash("true").post().json).toBeUndefined(); // nothing changed: nothing to say
+  });
+
+  it("works without git, against what the project looked like when the session began", () => {
+    rmSync(join(dir, ".git"), { recursive: true });
+    write("node_modules/dep/index.js", "x"); // dependency folders are never watched
+    fire("session-start", { session_id: "A", source: "startup" });
+    repo.activate("A", "R1");
+    const cmd = bash("cdk init");
+    write("lib/stack.ts", "export {};\n");
+    write("src/a.ts", "export const a = 2;\n");
+    write("node_modules/dep/other.js", "y");
+    cmd.post();
+    const byFile = Object.fromEntries(repo.listChanges().map((c) => [c.file, c]));
+    expect(Object.keys(byFile).sort()).toEqual(["lib/stack.ts", "src/a.ts"]);
+    expect(byFile["lib/stack.ts"]).toMatchObject({ node_id: "R1", operation: "create" });
+    expect(byFile["src/a.ts"]!.patch).toContain("-export const a = 1;");
+    expect(byFile["src/a.ts"]!.patch).toContain("+export const a = 2;");
+  });
+
+  it("without git and no starting point yet, takes one instead of reporting every file as new", () => {
+    rmSync(join(dir, ".git"), { recursive: true });
+    const cmd = bash("ls"); // the session began before tracing: its first command captures the starting point
+    write("src/new.ts", "export {};\n");
+    cmd.post();
+    expect(repo.listChanges().map((c) => c.file)).toEqual(["src/new.ts"]);
+  });
+});
+
+describe("trace tools get the real session id", () => {
+  it("fills it in when the call has none or the generic one, and leaves an explicit one alone", () => {
+    const call = (tool_input: Record<string, unknown>) =>
+      fire("pre-tool-use", { session_id: "real", tool_name: "mcp__plugin_claude-trace_trace__node_activate", tool_input }).json as Record<string, unknown> | undefined;
+    expect(call({ node_id: "R1" })?.["updatedInput"]).toEqual({ node_id: "R1", session_id: "real" });
+    expect(call({ node_id: "R1", session_id: "mcp-default" })?.["updatedInput"]).toEqual({ node_id: "R1", session_id: "real" });
+    expect(call({ node_id: "R1", session_id: "other" })?.["updatedInput"]).toBeUndefined();
+    expect(call({ node_id: "R1" })?.["permissionDecision"]).toBe("allow");
+  });
+});

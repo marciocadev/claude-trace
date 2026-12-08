@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { CLAUDE_MD_BEGIN, RULES_TEXT } from "../cli/init.js";
-import { matchesScope } from "../scope.js";
+import { matchesAny, matchesScope } from "../scope.js";
 import { WORKABLE_STATUSES } from "../schema.js";
 import { DEFAULT_CONFIG, type TraceConfig } from "../store/config.js";
 import type { TraceRepo } from "../store/repo.js";
@@ -9,6 +9,7 @@ import { captureBaseline, dropBaseline, reconcile } from "./reconcile.js";
 import { announce, realDeps, waitForDecision, type WaitDeps } from "./wait.js";
 import { describeChange, unifiedDiff } from "./diff.js";
 import { readState, saveSnapshot, takeSnapshot, toSide } from "./snapshot.js";
+import { shellWrites } from "./shell-writes.js";
 
 export interface HookInput {
   session_id: string;
@@ -59,8 +60,23 @@ const allow = (reason: string): HookResult => ({
 /** claude-trace's own MCP tools, as Claude Code names them (plugin or `claude-trace init`). None of them can approve anything. */
 export const isOwnTool = (tool: string): boolean => /^mcp__(?:plugin_claude-trace_)?trace__[a-z_]+$/.test(tool);
 
-/** Our own tools need no question in Claude Code: the user's decisions happen in the app. */
-export const allowOwnTool = (): HookResult => allow("claude-trace tool: approvals happen in the Claude Trace app, not here.");
+/** The id the MCP server falls back to when a tool call carries none (see tools/index.ts). */
+const GENERIC_SESSION = "mcp-default";
+
+/**
+ * Our own tools need no question in Claude Code: the user's decisions happen in the app. A call that carries no
+ * session id (or the generic one) gets the real one filled in: the model only learns it from SessionStart, which
+ * says nothing when tracing was turned on mid-session, and work recorded under the generic id is invisible to the
+ * edit hooks of the real session.
+ */
+export const allowOwnTool = (input?: HookInput): HookResult => {
+  const res = allow("claude-trace tool: approvals happen in the Claude Trace app, not here.");
+  const given = input?.tool_input?.["session_id"];
+  if (!input?.session_id || (given !== undefined && given !== GENERIC_SESSION)) return res;
+  const out = JSON.parse(res.stdout!) as { hookSpecificOutput: Record<string, unknown> };
+  out.hookSpecificOutput["updatedInput"] = { ...(input.tool_input ?? {}), session_id: input.session_id };
+  return { ...res, stdout: JSON.stringify(out) };
+};
 
 const context = (event: string, text: string): HookResult => ({
   exitCode: 0,
@@ -117,7 +133,7 @@ const projectHasRules = (dir: string): boolean => {
 export function sessionStart(ctx: HookCtx, input: HookInput): HookResult {
   const { repo } = ctx;
   repo.touchSession(input.session_id, { cwd: input.cwd ?? null });
-  captureBaseline(ctx.projectDir, input.session_id);
+  captureBaseline(ctx.projectDir, input.session_id, (ctx.config ?? DEFAULT_CONFIG).ignore);
   const pending = repo.listProposals("pending").length;
   const ready = repo.listNodes({ status: [...WORKABLE_STATUSES.filter((s) => s !== "done")] }).length;
   return {
@@ -137,12 +153,17 @@ export function sessionStart(ctx: HookCtx, input: HookInput): HookResult {
 
 export function preToolUse(ctx: HookCtx, input: HookInput): HookResult {
   const tool = input.tool_name ?? "";
-  if (isOwnTool(tool)) return allowOwnTool();
+  if (isOwnTool(tool)) return allowOwnTool(input);
 
   if (tool === "Bash") {
     const cmd = input.tool_input?.["command"];
-    const why = typeof cmd === "string" ? bashViolation(cmd) : null;
-    return why ? deny(why) : OK;
+    if (typeof cmd !== "string") return OK;
+    const why = bashViolation(cmd) ?? shellWriteViolation(ctx, cmd, input.cwd ?? ctx.projectDir);
+    if (why) return deny(why);
+    // What the project looks like before the command, so what it changes can be told apart afterwards.
+    ctx.repo.touchSession(input.session_id, { cwd: input.cwd ?? null });
+    captureBaseline(ctx.projectDir, input.session_id, (ctx.config ?? DEFAULT_CONFIG).ignore);
+    return OK;
   }
   if (!EDIT_TOOLS.includes(tool)) return OK;
 
@@ -191,6 +212,7 @@ export function preToolUse(ctx: HookCtx, input: HookInput): HookResult {
 
 export function postToolUse(ctx: HookCtx, input: HookInput): HookResult {
   const tool = input.tool_name ?? "";
+  if (tool === "Bash") return afterShell(ctx, input);
   if (!EDIT_TOOLS.includes(tool)) return OK;
   const target = targetOf(ctx, input);
   if (!target) return OK;
@@ -240,6 +262,43 @@ export function postToolUse(ctx: HookCtx, input: HookInput): HookResult {
       ? `trace: ${change.id} (${target.rel}) is NOT linked to any requirement node. Activate a node (node_activate) or propose one (graph_amend) and claim it with change_annotate.`
       : `trace: ${change.id} (${target.rel}) recorded on ${change.node_id} (${change.attribution}).`;
   return context("PostToolUse", note);
+}
+
+/**
+ * Files written by a shell command (a generator such as `cdk init` or `npm install`, or anything the write check let
+ * through) are recorded right after it, on the node active at that moment: it is the one that ran the command.
+ */
+function afterShell(ctx: HookCtx, input: HookInput): HookResult {
+  const recorded = reconcile(ctx, input.session_id, { attribute: true });
+  if (!recorded.length) return OK;
+  const lines = recorded.map((c) =>
+    c.node_id ? `${c.id} (${c.file}) recorded on ${c.node_id}${c.out_of_scope ? " ⚠ OUTSIDE its scope" : ""}` : `${c.id} (${c.file}) NOT linked to any requirement node`,
+  );
+  return context(
+    "PostToolUse",
+    `trace: this command changed files, recorded as: ${lines.join("; ")}.` +
+      (recorded.some((c) => !c.node_id) ? " Activate the right node (node_activate) before running commands that change the project." : ""),
+  );
+}
+
+/** Where a shell command would write project files, the edit goes through Write/Edit instead; null when it would not. */
+function shellWriteViolation(ctx: HookCtx, command: string, cwd: string): string | null {
+  const ignore = (ctx.config ?? DEFAULT_CONFIG).ignore;
+  const inProject = shellWrites(command, cwd).filter((w) => {
+    if (w.path === null) return true; // cannot tell where: assume the project
+    if (w.path.startsWith("/dev/")) return false;
+    const rel = relative(ctx.projectDir, w.path);
+    if (rel.startsWith("..") || isAbsolute(rel)) return false;
+    return !matchesAny(ignore, rel.split(sep).join("/"));
+  });
+  if (!inProject.length) return null;
+  const what = [...new Set(inProject.map((w) => `${w.target} (${w.how})`))].join(", ");
+  return (
+    `This project is traced: create and change its files with Write or Edit, not through the shell (${what}). ` +
+    "Write/Edit changes are what the Claude Trace app records on the active requirement and shows the user as code. " +
+    "Use one Write per new file and Edit for changes. Shell commands that read, build, test or run tools that generate " +
+    "files (npm install, cdk init...) are fine, and so are scratch files outside the project (give their absolute path)."
+  );
 }
 
 export function stop(ctx: HookCtx, input: HookInput): HookResult {
