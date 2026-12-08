@@ -5,7 +5,7 @@ import { matchesScope } from "../scope.js";
 import { WORKABLE_STATUSES } from "../schema.js";
 import { DEFAULT_CONFIG, type TraceConfig } from "../store/config.js";
 import type { TraceRepo } from "../store/repo.js";
-import { captureBaseline, reconcile } from "./reconcile.js";
+import { captureBaseline, dropBaseline, reconcile } from "./reconcile.js";
 import { announce, realDeps, waitForDecision, type WaitDeps } from "./wait.js";
 import { describeChange, unifiedDiff } from "./diff.js";
 import { readState, saveSnapshot, takeSnapshot, toSide } from "./snapshot.js";
@@ -277,7 +277,9 @@ export function userPromptSubmit(ctx: HookCtx, input: HookInput): HookResult {
 }
 
 export function sessionEnd(ctx: HookCtx, input: HookInput): HookResult {
-  ctx.repo.endSession(input.session_id);
+  const used = ctx.repo.sessionWasUsed(input.session_id);
+  ctx.repo.endSession(input.session_id); // forgets the session when it did nothing
+  if (!used) dropBaseline(ctx.projectDir, input.session_id);
   return OK;
 }
 

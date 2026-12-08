@@ -292,6 +292,23 @@ describe("multiple sessions", () => {
     expect(repo.listSessions().find((x) => x.id === "A")?.ended_at).toBeNull();
   });
 
+  it("lists only sessions that did something; an unused one is forgotten when it ends", () => {
+    seedApproved();
+    repo.touchSession("idle");
+    repo.touchSession("busy");
+    repo.activate("busy", "R1");
+    expect(repo.listSessions().map((x) => x.id)).toEqual(["busy"]);
+    expect(repo.listSessions({ includeUnused: true }).map((x) => x.id)).toContain("idle");
+    expect(repo.exportGraph().sessions.map((x) => x.id)).toEqual(["busy"]);
+    expect(repo.exportGraph().events.filter((e) => e.session_id === "idle")).toEqual([]);
+
+    repo.endSession("idle");
+    expect(repo.listSessions({ includeUnused: true }).map((x) => x.id)).not.toContain("idle");
+    repo.endSession("busy"); // used: kept, marked ended
+    expect(repo.listSessions().find((x) => x.id === "busy")?.ended_at).not.toBeNull();
+    expect(repo.listEvents().some((e) => e.session_id === "busy" && e.kind === "session_end")).toBe(true);
+  });
+
   it("dropping a node releases it from every session", () => {
     seedApproved();
     repo.activate("A", "R2");

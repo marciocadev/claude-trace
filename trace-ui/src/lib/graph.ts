@@ -2,11 +2,20 @@ import dagre from "@dagrejs/dagre";
 import { fileOverlaps, type Overlap } from "@trace/overlap";
 import { countDiff } from "./diff";
 import { STATUS } from "./status";
-import type { ExportedGraph, GraphChange, GraphNode, GraphProposal, GraphRevision } from "./types";
+import type { ExportedGraph, GraphChange, GraphNode, GraphPrompt, GraphProposal, GraphRevision } from "./types";
 
 export const NODE_W = 248;
 export const NODE_H = 96;
 export const ORPHAN_ID = "__orphans__";
+
+/** The graph of a project with nothing traced yet: an empty canvas. */
+export const emptyGraph = (projectId: string): ExportedGraph => ({
+  schema_version: 1,
+  project_id: projectId,
+  exported_at: new Date().toISOString(),
+  prompts: [], proposals: [], nodes: [], revisions: [], changes: [], sessions: [],
+  active_nodes: {}, hook_errors: [], events: [],
+});
 
 export interface NodeStats {
   changes: number;
@@ -22,6 +31,8 @@ export interface NodeStats {
 export interface GraphIndex {
   graph: ExportedGraph;
   nodeById: Map<string, GraphNode>;
+  /** The user's prompts, by id: what each node was generated from (`node.prompt_id`). */
+  promptById: Map<string, GraphPrompt>;
   changeById: Map<string, GraphChange>;
   changesByNode: Map<string, GraphChange[]>;
   orphanChanges: GraphChange[];
@@ -100,6 +111,7 @@ export function indexGraph(graph: ExportedGraph): GraphIndex {
   return {
     graph,
     nodeById,
+    promptById: new Map(graph.prompts.map((p) => [p.id, p])),
     changeById: new Map(graph.changes.map((c) => [c.id, c])),
     changesByNode,
     orphanChanges,

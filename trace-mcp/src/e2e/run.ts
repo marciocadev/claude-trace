@@ -36,8 +36,10 @@ const contextFor = (sid: string) =>
 
 /** Every run must at least have started its SessionStart hook cleanly, or nothing below means anything. */
 const checkSessionRegistered = (c: Checks, p: Project, run: ClaudeRun) => {
-  const sessions = p.repo.listSessions().map((s) => s.id);
-  c.ok(sessions.includes(run.sessionId), `SessionStart hook did not register session ${run.sessionId}. ${FORMAT_HINT}`);
+  // A session that did nothing is forgotten when it ends, so a clean SessionStart hook is enough evidence too.
+  const sessions = p.repo.listSessions({ includeUnused: true }).map((s) => s.id);
+  const started = run.hookEvents.some((h) => /SessionStart/i.test(h.name) && (h.exitCode ?? 0) === 0);
+  c.ok(sessions.includes(run.sessionId) || started, `SessionStart hook did not register session ${run.sessionId}. ${FORMAT_HINT}`);
   for (const h of run.hookEvents.filter((h) => h.exitCode !== null && h.exitCode !== 0)) {
     c.ok(false, `Hook "${h.name}" exited ${h.exitCode}: ${h.stderr.trim().slice(0, 300)}`);
   }
