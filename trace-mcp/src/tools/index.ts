@@ -157,7 +157,8 @@ export function registerTools(server: McpServer, repo: TraceRepo, opts: ToolOpti
         "when the request builds on or changes something already in it, put that node's id in depends_on; never leave it as an " +
         "unconnected island. A request that changes work already built (e.g. \"use a RestApi instead of the HttpApi\" after R2 " +
         "built the HttpApi) is a NEW node depending on R2, not an edit of R2: that is how the user sees the new request and its " +
-        "code. If it replaces R2 entirely, use graph_amend to add it and drop R2 with superseded_by. Use kind=implicit for " +
+        "code. If it replaces R2 entirely, use graph_amend to add it and drop R2 with superseded_by: a done node is not removed, " +
+        "it is kept and marked as changed by the new node. Use kind=implicit for " +
         "things the request needs but does not say, and kind=constraint for non-functional limits. " +
         "Optionally give prompt_quote: the phrase of prompt_text that justifies the node, copied verbatim (the app highlights it; " +
         "do not compute character offsets). " +
@@ -183,7 +184,8 @@ export function registerTools(server: McpServer, repo: TraceRepo, opts: ToolOpti
       description:
         "Use when a new user request changes what was agreed: add new nodes, drop existing ones (optionally superseded_by " +
         "a new node's ref) and/or edit nodes. A change to work already built (a `done` node) is a NEW node with depends_on " +
-        "the old one (plus a drop with superseded_by when it replaces it), never an edit: done nodes cannot be rewritten, " +
+        "the old one (plus a drop with superseded_by when it replaces it; a drop of a done node keeps it and marks it changed, " +
+        "since its code and dependents stay), never an edit: done nodes cannot be rewritten, " +
         "they record what was asked and built. `updates` are for nodes not built yet (title, description, acceptance, " +
         "depends_on, scope) and for widening the scope of the node you are working on. " +
         "Also use it BEFORE editing when your work needs something outside the graph (add a kind=implicit node). " +

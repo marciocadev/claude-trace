@@ -604,7 +604,8 @@ export class TraceRepo {
             "node_done",
             `${target.id} is done, so its ${rewrites.join(", ")} cannot be rewritten: it records what was asked and built then. ` +
               `A request that changes it is new work: add a new node (new_nodes) for the change with depends_on ["${target.id}"]. ` +
-              `If the new node replaces ${target.id} entirely, also drop ${target.id} with superseded_by set to the new node's ref.`,
+              `If the new node replaces ${target.id} entirely, also list ${target.id} in drops with superseded_by set to the new node's ref: ` +
+              `a done node is not removed, it is kept and marked as changed by the new node.`,
           );
         }
         let deps: string[] | null = null;
@@ -758,7 +759,10 @@ export class TraceRepo {
       }
 
       const selectedRevs = revs.filter((r) => selection.has(r.node_id));
-      const dropping = new Set(selectedRevs.filter((r) => r.action === "drop").map((r) => r.node_id));
+      // A drop of a done node only marks it changed (see below): it stays in the graph, so it is not "dropping".
+      const dropping = new Set(
+        selectedRevs.filter((r) => r.action === "drop" && this.requireNode(r.node_id).status !== "done").map((r) => r.node_id),
+      );
 
       for (const r of selectedRevs) {
         const target = this.requireNode(r.node_id);
@@ -782,6 +786,14 @@ export class TraceRepo {
               this.run("INSERT INTO node_deps(node_id, depends_on_id) VALUES(?,?)", target.id, d);
             }
           }
+        } else if (target.status === "done") {
+          // A done node records what was asked and built: the code is there and other nodes build on it. A request
+          // that replaces it (HttpApi -> RestApi) changes it, it does not erase it: keep the node, mark it changed
+          // (the revision stays on its history) and point at the node that changed it.
+          this.run(
+            "UPDATE nodes SET superseded_by = COALESCE(?, superseded_by), updated_at = ? WHERE id = ?",
+            r.superseded_by, ts, target.id,
+          );
         } else {
           const live = this.all(
             `SELECT n.id FROM node_deps d JOIN nodes n ON n.id = d.node_id

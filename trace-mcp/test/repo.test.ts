@@ -215,6 +215,20 @@ describe("amendments (updates and drops)", () => {
     expect(p.node_ids["rest"]).toBe("R3");
   });
 
+  it("a drop of a done node keeps it and marks it changed, even with live dependents", () => {
+    seedApproved(); // R2 depends on R1
+    repo.activate(S, "R1");
+    repo.setStatus("R1", "done");
+    const p = repo.createProposal({ prompt_text: "use a RestApi", session_id: S,
+      new_nodes: [{ ref: "rest", title: "RestApi", depends_on: ["R1"] }],
+      drops: [{ node_id: "R1", reason: "replaced", superseded_by: "rest" }] });
+    repo.approveProposal(p.proposal_id);
+    expect(repo.getNode("R1")).toMatchObject({ status: "done", superseded_by: "R3" });
+    expect(repo.getNode("R3")?.status).toBe("approved");
+    expect(repo.exportGraph().revisions.at(-1)).toMatchObject({ node_id: "R1", action: "drop", state: "applied" });
+    expect(repo.listProposals().at(-1)?.status).toBe("approved");
+  });
+
   it("a node not built yet can still be rewritten", () => {
     seedApproved();
     expect(code(() => repo.createProposal({ prompt_text: "x", session_id: S, updates: [{ node_id: "R2", title: "Login v2", scope: ["src/**"] }] }))).toBeUndefined();

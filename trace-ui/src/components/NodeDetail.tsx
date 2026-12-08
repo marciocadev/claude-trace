@@ -156,7 +156,7 @@ export function NodeDetail({ node, index, onSelect, onGoProposals, onOpenViewer,
             )}
             {node.superseded_by && (
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="w-24 shrink-0 text-zinc-500">superseded by</span>
+                <span className="w-24 shrink-0 text-zinc-500">{node.status === "superseded" ? "superseded by" : "changed by"}</span>
                 <NodeChip id={node.superseded_by} node={index.nodeById.get(node.superseded_by)} onClick={onSelect} />
               </div>
             )}
@@ -169,7 +169,7 @@ export function NodeDetail({ node, index, onSelect, onGoProposals, onOpenViewer,
           <ul className="space-y-1 text-xs text-zinc-600 dark:text-zinc-300">
             {revisions.map((r) => (
               <li key={r.id}>
-                <span className="font-mono">{r.proposal_id}</span> · {r.action === "drop" ? "removal" : "update"} ·{" "}
+                <span className="font-mono">{r.proposal_id}</span> · {r.action === "drop" ? (node.status === "done" ? "change" : "removal") : "update"} ·{" "}
                 <span className={r.state === "pending" ? "text-amber-600 dark:text-amber-300" : ""}>{{ pending: "pending", applied: "applied", rejected: "rejected" }[r.state]}</span>
               </li>
             ))}
