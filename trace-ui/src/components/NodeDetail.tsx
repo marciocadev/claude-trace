@@ -93,7 +93,7 @@ export function NodeDetail({ node, index, onSelect, onGoProposals, onOpenViewer,
       </header>
 
       <Section title={`From the request (${node.prompt_id})`}>
-        <PromptQuote prompt={prompt} span={node.prompt_span} />
+        <PromptQuote prompt={prompt} />
       </Section>
 
       {node.description && (

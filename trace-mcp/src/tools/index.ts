@@ -156,7 +156,8 @@ export function registerTools(server: McpServer, repo: TraceRepo, opts: ToolOpti
         "when the request builds on or changes something already in it, put that node's id in depends_on (or use graph_amend " +
         "to change that node instead); never leave it as an unconnected island. Use kind=implicit for " +
         "things the request needs but does not say, and kind=constraint for non-functional limits. " +
-        "Optionally give prompt_span=[start,end] character offsets of the phrase that justifies the node. " +
+        "Optionally give prompt_quote: the phrase of prompt_text that justifies the node, copied verbatim (the app highlights it; " +
+        "do not compute character offsets). " +
         "Give each node a `scope`: globs of the files it may touch (e.g. [\"src/auth/**\", \"test/auth/**\"]; a pattern " +
         "without a slash matches that file name anywhere). Edits outside the active node's scope are flagged to the user " +
         "(or blocked, depending on project settings). Leave scope empty only when the node genuinely has no file boundary. " +

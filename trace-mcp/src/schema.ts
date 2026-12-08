@@ -83,6 +83,12 @@ export const NewNodeInput = z.object({
   acceptance: Acceptance.default([]),
   /** Files this node may touch (globs, project-relative). Empty = unrestricted. */
   scope: Scope.default([]),
+  /**
+   * The phrase of the prompt that justifies the node, copied verbatim. The server finds it in the prompt and stores
+   * where it is: models miscount character offsets, so this is preferred to `prompt_span`.
+   */
+  prompt_quote: z.string().trim().min(1).max(2000).optional(),
+  /** Character offsets [start, end) of that phrase. Kept for older callers; `prompt_quote` wins when both are given. */
   prompt_span: PromptSpan.optional(),
 });
 export type NewNodeInput = z.infer<typeof NewNodeInput>;
@@ -114,6 +120,23 @@ export const ProposalInput = z.object({
   drops: z.array(DropNodeInput).default([]),
 });
 export type ProposalInput = z.input<typeof ProposalInput>;
+
+/**
+ * Where a node's justifying phrase is in its prompt: `quote` found verbatim (or, failing that, ignoring case), else
+ * `span` when it fits the text, else null. A phrase that cannot be found is not highlighted rather than highlighted
+ * in the wrong place.
+ */
+export function resolvePromptSpan(text: string, quote?: string, span?: readonly [number, number]): [number, number] | null {
+  if (quote) {
+    let at = text.indexOf(quote);
+    // Case-insensitive only where lowercasing keeps every offset in place (it can change length for a few letters).
+    const lower = text.toLowerCase();
+    if (at < 0 && lower.length === text.length) at = lower.indexOf(quote.toLowerCase());
+    return at < 0 ? null : [at, at + quote.length];
+  }
+  if (span && span[0] < span[1] && span[1] <= text.length) return [span[0], span[1]];
+  return null;
+}
 
 // ---- Persisted / exported shapes ----
 

@@ -37,6 +37,28 @@ function seedApproved() {
 }
 
 describe("createProposal", () => {
+  it("highlights the phrase given as prompt_quote, found by the server (not offsets counted by the model)", () => {
+    const text = "Create a Lambda function that receives book information and stores it in a DynamoDB table";
+    repo.createProposal({
+      prompt_text: text,
+      session_id: S,
+      new_nodes: [
+        { ref: "t", title: "Table", prompt_quote: "stores it in a DynamoDB table", prompt_span: [70, 90] }, // quote wins
+        { ref: "h", title: "Handler", prompt_quote: "create a lambda function" }, // case differs: still found
+        { ref: "x", title: "Nowhere", prompt_quote: "an S3 bucket" }, // not in the prompt: no highlight
+        { ref: "o", title: "Offsets", prompt_span: [0, 6] }, // older callers: offsets still work
+        { ref: "b", title: "Bad offsets", prompt_span: [80, 500] }, // past the end: dropped
+      ],
+    });
+    const span = (title: string) => repo.listNodes().find((n) => n.title === title)!.prompt_span;
+    const at = text.indexOf("stores it");
+    expect(span("Table")).toEqual([at, at + "stores it in a DynamoDB table".length]);
+    expect(span("Handler")).toEqual([0, "Create a Lambda function".length]);
+    expect(span("Nowhere")).toBeNull();
+    expect(span("Offsets")).toEqual([0, 6]);
+    expect(span("Bad offsets")).toBeNull();
+  });
+
   it("creates proposed nodes with stable project ids and resolves refs", () => {
     const p = repo.createProposal({
       prompt_text: "x",

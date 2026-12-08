@@ -7,6 +7,7 @@ import {
   SCHEMA_VERSION,
   WORKABLE_STATUSES,
   ProposalInput,
+  resolvePromptSpan,
   type Attribution,
   type ChangeContent,
   type ChangeOperation,
@@ -521,12 +522,13 @@ export class TraceRepo {
         const deps = [...new Set(n.depends_on.map((d) => resolve(d, `node "${n.ref}"`)))];
         if (deps.includes(id)) throw new TraceError("cycle", `Node "${n.ref}" depends on itself`);
         adj.set(id, deps);
+        const span = resolvePromptSpan(input.prompt_text, n.prompt_quote, n.prompt_span);
         this.run(
           `INSERT INTO nodes(id, title, description, kind, status, acceptance, scope, prompt_id, proposal_id,
                              span_start, span_end, created_at, updated_at)
            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           id, n.title, n.description, n.kind, "proposed", JSON.stringify(n.acceptance.map(unmet)), JSON.stringify(n.scope), promptId, proposalId,
-          n.prompt_span?.[0] ?? null, n.prompt_span?.[1] ?? null, ts, ts,
+          span?.[0] ?? null, span?.[1] ?? null, ts, ts,
         );
       }
       // Insert dep rows after all nodes exist (FK).
