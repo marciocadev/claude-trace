@@ -54,7 +54,8 @@ const PROPOSAL_NOTE =
   "The proposal takes effect only when the user approves it in the Claude Trace app (or `claude-trace approve` in their own " +
   "terminal); you cannot approve it. This call WAITS for that decision and returns it in `decision`: follow `decision.next` " +
   "right away (on approval, activate the first node and build, with no further message from the user). If `decision.status` " +
-  "is still `pending`, call proposal_wait as it says. Never ask the user to type \"approve\" or \"continue\" in this conversation, " +
+  "is still `pending`, call proposal_wait as it says. If it is `partial`, the user approved only some nodes (listed in " +
+  "`decision.approved`): build those now as `decision.next` says, then call proposal_wait for the rest. Never ask the user to type \"approve\" or \"continue\" in this conversation, " +
   "and do not edit code before the approval.";
 
 function summarizeNode(n: GraphNode) {
@@ -201,7 +202,8 @@ export function registerTools(server: McpServer, repo: TraceRepo, opts: ToolOpti
       title: "Keep waiting for the user's decision on a proposal",
       description:
         "Call it when graph_create or graph_amend (or an earlier proposal_wait) returned decision.status \"pending\". It waits until " +
-        "the user approves or rejects the proposal in the Claude Trace app and returns what to do next in `next`. Never ask the " +
+        "the user approves or rejects the proposal in the Claude Trace app, or approves part of it (status \"partial\": build the " +
+        "approved nodes, then call it again for the rest), and returns what to do next in `next`. Never ask the " +
         "user to type anything to approve.",
       inputSchema: { proposal_id: z.string().min(1).describe("The proposal id, e.g. PR3"), session_id: sessionId },
     },

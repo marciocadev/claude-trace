@@ -3,7 +3,7 @@ import { handle } from "../src/hooks/handlers.js";
 import { DEFAULT_CONFIG, loadConfig } from "../src/store/config.js";
 import { openDb } from "../src/store/db.js";
 import { TraceRepo } from "../src/store/repo.js";
-import { waitForDecision, type WaitDeps } from "../src/hooks/wait.js";
+import { awaitProposal, waitForDecision, type AsyncWaitDeps, type WaitDeps } from "../src/hooks/wait.js";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -67,6 +67,26 @@ describe("waitForDecision", () => {
     propose("A", "y");
     const msg = waitForDecision(repo, "A", 600, deps(() => repo.approveProposal(a)))!;
     expect(msg).toContain("1 other proposal(s) still await approval");
+  });
+
+  it("a partial approval resumes the AI on the approved nodes only, and the rest is announced when decided", () => {
+    const pr = propose("A", "Table", "Handler", "Tests");
+    const first = waitForDecision(repo, "A", 600, deps((n) => n === 2 && repo.approveProposal(pr, { nodeIds: ["R1"] })))!;
+    expect(first).toContain(`The user approved part of ${pr}`);
+    expect(first).toContain('R1 "Table"');
+    expect(first).toContain('R2 "Handler"; R3 "Tests") still awaits their decision');
+    expect(first).toContain("node_activate");
+    expect(first).toContain(`proposal_wait with proposal_id="${pr}"`);
+    expect(waitForDecision(repo, "A", 3, deps())).toBeNull(); // told once: nothing new until the user decides again
+
+    repo.activate("A", "R1");
+    repo.setStatus("R1", "done", "A");
+    const second = waitForDecision(repo, "A", 600, deps(() => repo.approveProposal(pr, { nodeIds: ["R2"] })))!;
+    expect(second).toContain('R2 "Handler"');
+    expect(second).not.toContain('R1 "Table"');
+    const last = waitForDecision(repo, "A", 600, deps(() => repo.rejectProposal(pr)))!; // R3 rejected: the proposal settles
+    expect(last).toContain(`Approved ${pr}: R2 "Handler"`); // approved but not started yet: still listed
+    expect(last).not.toContain("approved part of");
   });
 
   it("gives up after the configured time, and never waits past the hard cap", () => {
@@ -169,5 +189,32 @@ describe("resuming reliably", () => {
     expect(out.hookSpecificOutput.hookEventName).toBe("UserPromptSubmit");
     expect(out.hookSpecificOutput.additionalContext).toContain(`Approved ${pr}`);
     expect(handle("user-prompt-submit", ctxOf(), { session_id: "A" }).stdout).toBeUndefined(); // told once
+  });
+});
+
+describe("awaitProposal (the waiting tool call)", () => {
+  const asyncDeps = (onPoll: (n: number) => void = () => {}): AsyncWaitDeps => ({
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+      onPoll(++polls);
+    },
+  });
+
+  it("returns `partial` as soon as some nodes are approved, then the final decision for the rest", async () => {
+    const pr = propose("A", "Table", "Handler");
+    const part = await awaitProposal(repo, pr, "A", 600, { deps: asyncDeps((n) => n === 2 && repo.approveProposal(pr, { nodeIds: ["R1"] })) });
+    expect(part).toMatchObject({ status: "partial", proposal_id: pr, approved: ["R1"] });
+    expect(part.next).toContain('R2 "Handler") still awaits');
+
+    const rest = await awaitProposal(repo, pr, "A", 600, { deps: asyncDeps(() => repo.approveProposal(pr)) });
+    expect(rest.status).toBe("approved");
+    expect(rest.next).toContain('R2 "Handler"');
+  });
+
+  it("an approval of everything at once is not reported as partial", async () => {
+    const pr = propose("A", "Table", "Handler");
+    repo.approveProposal(pr);
+    expect((await awaitProposal(repo, pr, "A", 600, { deps: asyncDeps() })).status).toBe("approved");
   });
 });
