@@ -15,7 +15,7 @@ function RequirementNode({ data, selected }: NodeProps<RequirementFlowNode>) {
   return (
     <div
       className={cx(
-        "h-24 w-62 rounded-xl border-2 bg-white px-3 py-2 shadow-xs transition-shadow dark:bg-zinc-900",
+        "min-h-24 w-62 rounded-xl border-2 bg-white px-3 py-2 shadow-xs transition-shadow dark:bg-zinc-900",
         style.border,
         node.kind === "implicit" && "bg-[repeating-linear-gradient(135deg,transparent_0_8px,rgb(0_0_0/0.03)_8px_16px)]",
         selected && "ring-3 ring-indigo-500/40",
@@ -24,11 +24,11 @@ function RequirementNode({ data, selected }: NodeProps<RequirementFlowNode>) {
       )}
     >
       <Handle type="target" position={Position.Left} className="size-2.5! border-0! bg-zinc-400!" />
-      <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 whitespace-nowrap">
         <span className="font-mono text-xs font-bold text-zinc-500 dark:text-zinc-400">{node.id}</span>
         <StatusBadge status={node.status} />
         <KindTag kind={node.kind} />
-        <div className="ml-auto flex items-center gap-1">
+        <div className="contents">
         {suspects.length > 0 && (
           <span
             title={suspects.map((s) => SUSPECT_LABEL[s]).join("; ")}
@@ -71,8 +71,8 @@ function RequirementNode({ data, selected }: NodeProps<RequirementFlowNode>) {
         )}
         </div>
       </div>
-      <p className={cx("mt-1 line-clamp-2 text-[13px] font-medium leading-snug", style.inactive && "line-through")}>{node.title}</p>
-      <p className="mt-1 font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+      <p className={cx("mt-1 text-[13px] font-medium leading-snug break-words", style.inactive && "line-through")}>{node.title}</p>
+      <p className="mt-1 font-mono text-[11px] break-words text-zinc-500 dark:text-zinc-400">
         {stats.changes === 0 ? (
           "no changes"
         ) : (

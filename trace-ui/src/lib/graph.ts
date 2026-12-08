@@ -189,15 +189,25 @@ export const EMPTY_STATS: NodeStats = { changes: 0, added: 0, removed: 0, files:
 /** Lays the requirement DAG out left→right (dependencies on the left) plus the "no requirement" node below. */
 export function buildFlow(
   idx: GraphIndex,
-  opts: { showInactive: boolean; selectedId: string | null; onlyUnreviewed?: boolean; onlySuspect?: boolean; matches?: ReadonlySet<string> | null; orphansMatch?: boolean },
+  opts: {
+    showInactive: boolean;
+    selectedId: string | null;
+    onlyUnreviewed?: boolean;
+    onlySuspect?: boolean;
+    matches?: ReadonlySet<string> | null;
+    orphansMatch?: boolean;
+    /** Rendered height of each node, once measured: a box grows to fit its text, and the layout makes room for it. */
+    heights?: ReadonlyMap<string, number>;
+  },
 ): { nodes: FlowNodeSpec[]; edges: FlowEdgeSpec[] } {
+  const heightOf = (id: string) => Math.max(NODE_H, opts.heights?.get(id) ?? NODE_H);
   const visible = idx.graph.nodes.filter((n) => opts.showInactive || !STATUS[n.status].inactive);
   const ids = new Set(visible.map((n) => n.id));
 
   const g = new dagre.graphlib.Graph();
   g.setGraph({ rankdir: "LR", nodesep: 28, ranksep: 84, marginx: 8, marginy: 8 });
   g.setDefaultEdgeLabel(() => ({}));
-  for (const n of visible) g.setNode(n.id, { width: NODE_W, height: NODE_H });
+  for (const n of visible) g.setNode(n.id, { width: NODE_W, height: heightOf(n.id) });
 
   const edges: FlowEdgeSpec[] = [];
   for (const n of visible) {
@@ -225,10 +235,11 @@ export function buildFlow(
   let maxY = 0;
   const nodes: FlowNodeSpec[] = visible.map((n) => {
     const p = g.node(n.id);
-    const position = { x: p.x - NODE_W / 2, y: p.y - NODE_H / 2 };
+    const h = heightOf(n.id);
+    const position = { x: p.x - NODE_W / 2, y: p.y - h / 2 };
     const stats = idx.statsByNode.get(n.id) ?? EMPTY_STATS;
     const suspects = suspectsOf(n, stats);
-    maxY = Math.max(maxY, position.y + NODE_H);
+    maxY = Math.max(maxY, position.y + h);
     return {
       id: n.id,
       type: "requirement",

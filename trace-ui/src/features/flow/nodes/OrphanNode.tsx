@@ -12,7 +12,7 @@ function OrphanNode({ data, selected }: NodeProps<OrphanFlowNode>) {
   return (
     <div
       className={cx(
-        "h-24 w-62 rounded-xl border-2 px-3 py-2",
+        "min-h-24 w-62 rounded-xl border-2 px-3 py-2",
         clean
           ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-200"
           : "border-rose-400 bg-rose-50 text-rose-900 dark:border-rose-500/60 dark:bg-rose-500/10 dark:text-rose-100",
@@ -21,7 +21,7 @@ function OrphanNode({ data, selected }: NodeProps<OrphanFlowNode>) {
       )}
     >
       <p className="text-sm font-semibold">{clean ? "✓ Nothing off the plan" : `⚠ No requirement (${stats.changes})`}</p>
-      <p className="mt-1 text-xs leading-snug opacity-80">
+      <p className="mt-1 text-xs leading-snug break-words opacity-80">
         {clean ? "Every change is tied to a node." : `${stats.files} file(s) · +${stats.added} −${stats.removed}. Did the AI do something nobody asked for?`}
       </p>
     </div>
