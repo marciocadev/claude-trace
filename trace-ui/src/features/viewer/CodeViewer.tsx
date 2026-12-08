@@ -1,4 +1,4 @@
-import { DiffEditor } from "@monaco-editor/react";
+import { DiffEditor, type DiffOnMount } from "@monaco-editor/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DiffView } from "../../components/DiffView";
 import { Button, ReviewButton } from "../../components/ui";
@@ -36,6 +36,14 @@ export default function CodeViewer({ title, changes, allChanges, initialChangeId
 
   const [key, setKey] = useState(() => items.find((i) => i.key === initialChangeId)?.key ?? items[0]?.key ?? "");
   const [inline, setInline] = useState(false);
+  // The whole file by default (scroll through all of it); the changes are highlighted and marked in the right-hand ruler.
+  const [onlyChanges, setOnlyChanges] = useState(false);
+  const diffRef = useRef<Parameters<DiffOnMount>[0] | null>(null);
+  // Set whenever another entry is opened: the next computed diff scrolls to its first change.
+  const revealPending = useRef(true);
+  useEffect(() => {
+    revealPending.current = true;
+  }, [key]);
   const [cache, setCache] = useState<Record<string, ChangeContent>>({});
   const [error, setError] = useState<string | null>(null);
   const isDark = useIsDark();
@@ -73,6 +81,24 @@ export default function CodeViewer({ title, changes, allChanges, initialChangeId
   // An accumulated entry covers several diffs: it counts as reviewed only when all of them are.
   const isReviewed = useCallback((i: ViewItem) => i.allIds.every((id) => byId.get(id)?.reviewed_at), [byId]);
 
+  // Opening a file (or switching entries) scrolls to its first change, once Monaco has computed its diff.
+  const onDiffMount = useCallback<DiffOnMount>((editor) => {
+    diffRef.current = editor;
+    const sub = editor.onDidUpdateDiff(() => {
+      if (!revealPending.current) return;
+      revealPending.current = false;
+      const line = editor.getLineChanges()?.[0];
+      if (!line) return;
+      // A pure deletion has no modified lines: its start is the line just before it (0 at the top of the file).
+      editor.getModifiedEditor().revealLineInCenter(Math.max(1, line.modifiedStartLineNumber));
+    });
+    editor.onDidDispose(() => {
+      sub.dispose();
+      if (diffRef.current === editor) diffRef.current = null;
+    });
+  }, []);
+  const goToChange = (dir: "previous" | "next") => diffRef.current?.goToDiff(dir);
+
   const label = useCallback((i: ViewItem) => {
     if (i.kind === "accumulated") return `Everything in this file (${i.count} changes)`;
     const c = byId.get(i.key)!;
@@ -93,6 +119,15 @@ export default function CodeViewer({ title, changes, allChanges, initialChangeId
               labelOn={item.kind === "accumulated" ? `Mark ${item.count} as reviewed` : "Mark as reviewed"}
               onToggle={() => onReview(item.allIds, !isReviewed(item))}
             />
+          )}
+          {sides && (
+            <>
+              <Button onClick={() => goToChange("previous")} className="py-1 text-xs" title="Previous change">↑ Prev</Button>
+              <Button onClick={() => goToChange("next")} className="py-1 text-xs" title="Next change">↓ Next</Button>
+              <Button onClick={() => setOnlyChanges((v) => !v)} className="py-1 text-xs" title={onlyChanges ? "Show the whole file" : "Fold the unchanged parts"}>
+                {onlyChanges ? "Whole file" : "Only changes"}
+              </Button>
+            </>
           )}
           <Button onClick={() => setInline((v) => !v)} className="py-1 text-xs">{inline ? "Side by side" : "Inline"}</Button>
           <Button ref={closeRef} onClick={onClose} className="py-1 text-xs" aria-label="Close viewer">Close (Esc)</Button>
@@ -156,6 +191,7 @@ export default function CodeViewer({ title, changes, allChanges, initialChangeId
                 originalModelPath={`inmemory://trace/${item.key}/original/${item.file}`}
                 modifiedModelPath={`inmemory://trace/${item.key}/modified/${item.file}`}
                 theme={isDark ? "vs-dark" : "vs"}
+                onMount={onDiffMount}
                 options={{
                   readOnly: true,
                   originalEditable: false,
@@ -164,7 +200,8 @@ export default function CodeViewer({ title, changes, allChanges, initialChangeId
                   minimap: { enabled: false },
                   scrollBeyondLastLine: false,
                   fontSize: 12.5,
-                  hideUnchangedRegions: { enabled: true, contextLineCount: 4, minimumLineCount: 3, revealLineCount: 20 },
+                  renderOverviewRuler: true,
+                  hideUnchangedRegions: { enabled: onlyChanges, contextLineCount: 4, minimumLineCount: 3, revealLineCount: 20 },
                   ignoreTrimWhitespace: false,
                 }}
               />
