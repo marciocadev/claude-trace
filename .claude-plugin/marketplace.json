@@ -1,0 +1,12 @@
+{
+  "name": "claude-trace",
+  "owner": { "name": "marciocadev" },
+  "metadata": { "description": "Requirement traceability for Claude Code, with a human approval gate in a desktop app." },
+  "plugins": [
+    {
+      "name": "claude-trace",
+      "source": "./plugin",
+      "description": "Every Claude Code edit tied to a requirement you approved in the Claude Trace app."
+    }
+  ]
+}

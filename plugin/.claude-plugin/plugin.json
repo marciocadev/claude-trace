@@ -1,0 +1,10 @@
+{
+  "name": "claude-trace",
+  "version": "0.1.0",
+  "description": "Ties every Claude Code change to the requirement that justifies it. Claude waits for your approval in the Claude Trace app, then builds by itself.",
+  "author": { "name": "marciocadev" },
+  "homepage": "https://github.com/marciocadev/claude-trace",
+  "repository": "https://github.com/marciocadev/claude-trace",
+  "license": "MIT",
+  "keywords": ["traceability", "requirements", "approval", "claude-code"]
+}

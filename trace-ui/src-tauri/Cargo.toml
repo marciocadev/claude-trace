@@ -1,0 +1,23 @@
+[package]
+name = "trace-ui"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "trace_ui_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tauri-plugin-notification = "2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Only to add minimize/maximize to the native title bar (see `with_min_max` in lib.rs).
+gtk = "0.19"

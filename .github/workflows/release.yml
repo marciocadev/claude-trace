@@ -1,0 +1,116 @@
+# Every merged pull request becomes a new version and a GitHub release, with installers for each OS.
+#   label "release:major" (or "breaking")  -> major
+#   title starting with "feat"              -> minor
+#   anything else                           -> patch
+#   label "release:skip"                    -> no release
+# The FIRST release is the version already in the manifests (0.1.0), with no bump: whenever the tag of the current
+# version does not exist yet, that version is released as it is. Run it by hand (Actions -> Release -> Run workflow)
+# to publish v0.1.0 without waiting for a pull request.
+# The version lives in every manifest (scripts/bump-version.mjs); the plugin's is what makes
+# `claude plugin update` deliver the new code.
+name: Release
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "auto = release the current version if it has no tag yet, else patch"
+        type: choice
+        options: [auto, patch, minor, major]
+        default: auto
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.merged == true && !contains(github.event.pull_request.labels.*.name, 'release:skip'))
+    runs-on: ubuntu-latest
+    outputs:
+      tag: v${{ steps.bump.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: All manifests agree on the version
+        run: node scripts/bump-version.mjs --check
+
+      - name: Decide the bump
+        id: kind
+        env:
+          # Passed through env, never interpolated into the script: titles are user input.
+          TITLE: ${{ github.event.pull_request.title }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          MANUAL: ${{ inputs.bump }}
+        run: |
+          current=$(node scripts/bump-version.mjs --current)
+          if [ -n "$MANUAL" ] && [ "$MANUAL" != "auto" ]; then
+            kind=$MANUAL
+          elif ! git rev-parse -q --verify "refs/tags/v$current" >/dev/null; then
+            kind=none # first release of this version (e.g. v0.1.0): publish it as it is
+          else
+            kind=patch
+            if printf '%s' "$TITLE" | grep -Eq '^feat(\(|:|!)'; then kind=minor; fi
+            if printf '%s' ",$LABELS," | grep -Eq ',(release:major|breaking),' || printf '%s' "$TITLE" | grep -Eq '^[a-z]+(\([^)]*\))?!:'; then kind=major; fi
+          fi
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+          echo "Current: v$current, bump: $kind"
+
+      - name: Bump every manifest
+        id: bump
+        env:
+          KIND: ${{ steps.kind.outputs.kind }}
+        run: |
+          if [ "$KIND" = none ]; then v=$(node scripts/bump-version.mjs --current); else v=$(node scripts/bump-version.mjs "$KIND"); fi
+          if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then echo "tag v$v already exists"; exit 1; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Check the plugin is still consistent
+        working-directory: trace-mcp
+        run: |
+          npm ci
+          npx vitest run test/enable.test.ts
+
+      - name: Commit, tag and push
+        env:
+          VERSION: ${{ steps.bump.outputs.version }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Nothing to commit on a first release (the manifests already carry the version).
+          if ! git diff --quiet; then git commit -am "chore(release): v$VERSION${PR:+ (#$PR)}"; fi
+          git tag "v$VERSION"
+          for i in 1 2 3; do
+            git push origin HEAD:main && git push origin "v$VERSION" && exit 0
+            git pull --rebase origin main
+          done
+          exit 1
+
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.bump.outputs.version }}
+        run: gh release create "v$VERSION" --title "v$VERSION" --generate-notes --verify-tag
+
+  # Installers for Windows, Linux and macOS, attached to the release just published.
+  app:
+    needs: release
+    uses: ./.github/workflows/build-app.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+    permissions:
+      contents: write

@@ -1,0 +1,35 @@
+{
+  "name": "claude-trace",
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "tsc -p tsconfig.build.json",
+    "e2e": "npm run build && node dist/e2e/run.js",
+    "build:plugin": "npm run build && node scripts/build-plugin.mjs",
+    "prepare": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "diff": "^9.0.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "bin": {
+    "claude-trace": "dist/cli/main.js",
+    "claude-trace-mcp": "dist/index.js"
+  },
+  "description": "Requirement traceability for Claude Code: every edit tied to a requirement you approved in the Claude Trace app.",
+  "files": [
+    "dist"
+  ],
+  "license": "MIT"
+}
