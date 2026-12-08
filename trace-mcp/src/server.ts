@@ -8,7 +8,7 @@ import { registerTools, type ToolOptions } from "./tools/index.js";
  */
 export function createServer(repo: TraceRepo, opts: ToolOptions = {}): McpServer {
   const server = new McpServer(
-    { name: "claude-trace", version: "0.3.0" },
+    { name: "claude-trace", version: "0.3.1" },
     {
       instructions:
         "Requirement traceability for Claude Code. Use these tools only in a project that is traced (it has a .trace folder, and the " +
